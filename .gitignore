@@ -69,3 +69,6 @@ Thumbs.db
 *.local
 *.tsbuildinfo
 *.zip
+ 
+# Extra
+PROJECT_HANDBOOK.md

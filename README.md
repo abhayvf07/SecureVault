@@ -1,473 +1,801 @@
-# SecureVault (FileVault)— File Storage & Sharing Platform
+# SecureVault — Secure File Storage & Sharing Platform
 
-A full-stack file storage and sharing app I built using the MERN stack, inspired by Google Drive. Users can upload, manage and share files securely. I focused a lot on getting the auth, file handling and backend structure right — not just making something that runs, but something that's actually built properly.
-
----
-
-## Preview
-
-### Sign In
-Secure login with session recovery through the refresh-token cookie.
-<img width="1920" height="923" alt="Sign In" src="Screenshots/Sign In.png" />
+SecureVault is an enterprise-grade, full-stack cloud storage and file-sharing service built on the **MERN** architecture (MongoDB, Express, React, Node.js) with Tailwind CSS v4. Inspired by Google Drive, SecureVault incorporates defense-in-depth security principles: memory-only JWT access tokens, cryptographically secure `httpOnly` refresh token rotation with family reuse detection, server-side magic-byte inspection and SVG script scanning, per-user storage quotas, download-concurrency locking, atomic download counters, and strict Role-Based Access Control (RBAC).
 
 ---
 
-### Sign Up
-Create an account with validated user details and password protection.
-<img width="1920" height="923" alt="Sign Up" src="Screenshots/Sign Up.png" />
+## Table of Contents
+
+- [Visual Tour](#visual-tour)
+- [Architecture & Data Flow](#architecture--data-flow)
+- [Tech Stack & Dependencies](#tech-stack--dependencies)
+- [File & Directory Structure](#file--directory-structure)
+- [Core Workflows & Implementation Details](#core-workflows--implementation-details)
+  - [1. Authentication & Token Lifecycle](#1-authentication--token-lifecycle)
+  - [2. File Ingestion & Security Validation](#2-file-ingestion--security-validation)
+  - [3. Storage Abstraction (Local Disk vs Cloudinary)](#3-storage-abstraction-local-disk-vs-cloudinary)
+  - [4. File Operations (Download Locking, Duplicate, Move, Rename)](#4-file-operations-download-locking-duplicate-move-rename)
+  - [5. Secure Link Sharing](#5-secure-link-sharing)
+  - [6. Folder System & MongoDB Aggregation](#6-folder-system--mongodb-aggregation)
+  - [7. Admin Governance & Privacy Safeguards](#7-admin-governance--privacy-safeguards)
+  - [8. Audit Logging & Real-time Analytics](#8-audit-logging--real-time-analytics)
+- [API Reference](#api-reference)
+- [Database Models & Indexes](#database-models--indexes)
+- [Environment Variables](#environment-variables)
+- [Getting Started](#getting-started)
+  - [Prerequisites](#prerequisites)
+  - [Backend Setup](#backend-setup)
+  - [Bootstrap Initial Admin via CLI](#bootstrap-initial-admin-via-cli)
+  - [Frontend Setup](#frontend-setup)
+- [Security Matrix & Threat Mitigations](#security-matrix--threat-mitigations)
+- [Production Deployment](#production-deployment)
+- [Roadmap & Future Enhancements](#roadmap--future-enhancements)
 
 ---
+
+## Visual Tour
 
 ### Dashboard
-Overview of your files, folders and recent activity.
+*Central dashboard displaying folder organization, file listings, storage usage indicator, dynamic search, category filtering, and sorting.*
 <img width="1920" height="923" alt="Dashboard" src="Screenshots/Dashboard.png" />
 
 ---
 
-### File Sharing
-Share files using unique secure links — with optional password and expiry.
+### Sign In & Authentication
+*Sign-in view with automated silent session recovery via httpOnly refresh cookies.*
+<img width="1920" height="923" alt="Sign In" src="Screenshots/Sign In.png" />
+
+---
+
+### Sign Up & Account Creation
+*Registration view enforcing strong password complexity rules via Zod schemas.*
+<img width="1920" height="923" alt="Sign Up" src="Screenshots/Sign Up.png" />
+
+---
+
+### File Sharing Modal
+*Link generation dialog supporting optional bcrypt password protection, expiry durations, and maximum download limits.*
 <img width="1920" height="923" alt="Share" src="Screenshots/Share.png" />
 
 ---
 
-### Activity Tracking
-See everything that happened — uploads, deletes, shares, logins.
+### Activity Tracking & Audit Trail
+*Activity feed capturing all operational events (uploads, moves, copies, deletions, shares, and logins).*
 <img width="1920" height="923" alt="Activity" src="Screenshots/Activity.png" />
 
 ---
 
 ### Admin Dashboard
-Manage users, files, and platform settings — suspend accounts, promote admins, delete files.
+*Platform governance interface showing platform-wide metrics, user state toggling, and role elevation.*
 <img width="1920" height="923" alt="Admin Dashboard" src="Screenshots/Admin%20Dashboard.png" />
 
 ---
 
-## Why I Built This
+## Architecture & Data Flow
 
-I wanted to build something that actually feels like a real-world project. Most beginner projects are just basic CRUD apps and I wanted to go beyond that. File storage seemed like a great challenge because there's so much to think about — how do you handle auth properly? How do you make sharing safe? How do you structure the backend so it doesn't become a nightmare to maintain?
+```mermaid
+flowchart TD
+    Client["Client: React 19 + Vite + Tailwind v4"]
+    ReverseProxy["Reverse Proxy / Port Manager (5000-5020)"]
+    ExpressApp["Express.js Server (Helmet, CORS, Rate Limiters)"]
+    
+    subgraph MiddlewareChain ["Middleware Pipeline"]
+        CORS["CORS & Credentials"]
+        RateLimit["Rate Limiters (Global, Auth, Upload)"]
+        Parser["JSON / URL / Cookie Parser"]
+        AuthMid["protect & requireAdmin"]
+        UploadMid["Multer + Magic Byte & SVG Validator"]
+    end
 
-Building this taught me a lot about JWT refresh token rotation, secure cookie handling, file validation, modular backend design and more. I'm genuinely proud of how this turned out.
+    subgraph ServiceLayer ["Service Layer"]
+        UploadService["UploadService (Local / Cloudinary Facade)"]
+        ActivityService["ActivityService (Safe Logger)"]
+    end
 
----
+    subgraph DatabaseLayer ["MongoDB & Cloudinary"]
+        MDB[("MongoDB (Mongoose ODM)")]
+        CloudinaryCDN[("Cloudinary Cloud Storage")]
+        LocalStorage[("Local Disk /uploads")]
+    end
 
-## Features
-
-### Authentication & Security
-- JWT-based auth with access + refresh tokens
-- Role-based access control (user/admin roles)
-- Protected API routes
-- Input validation using Zod
-- Change-password flow for authenticated users
-- Environment variable protection
-
-### Admin Dashboard
-- Platform-wide stats (users, files, storage)
-- User management — search, suspend/activate, promote/demote
-- Self-lockout prevention (can't demote last admin, can't suspend yourself)
-- Full audit trail — every admin action is logged
-- CLI bootstrap script for first admin (zero HTTP attack surface)
-
-### File Management
-- Upload files with proper validation
-- Organize into folders
-- Download, delete, rename, move and copy files
-- Search, filter, sort and paginate file listings
-- Context menus and modal previews for common file actions
-- Per-user storage quota support
-- File metadata handling
-
-### File Sharing
-- Share files via unique generated links (token-based)
-- Optional password protection on share links
-- Set expiry time on share links (configurable hours)
-- Download limit tracking — see how many times files were downloaded
-- Secure download endpoint — passwords always submitted via POST
-- When using Cloudinary, downloads stream directly from CDN
-
-### Activity Tracking
-- Logs every user action — registration, login, upload, download, delete, rename, move, copy and share
-- Logs admin actions — suspend, promote, file deletions
-- Backend logging system
-
-### Storage & Encryption
-- Local disk storage for development and optional Cloudinary storage for hosted deployments
-- Safe relative file paths and path traversal protection
-
-### Performance & Scalability
-- Pagination on file listings (12 items/page, up to 50)
-- MongoDB aggregation for folder counts (replaces N+1 query pattern)
-- Optimized database queries with proper indexing
-- Modular backend so adding new features doesn't break existing ones
-- Safe activity logging with fallback (failures don't cascade to user operations)
-- File download locking prevents delete race conditions
+    Client -->|Axios withCredentials: true| ReverseProxy
+    ReverseProxy --> ExpressApp
+    ExpressApp --> MiddlewareChain
+    MiddlewareChain --> ServiceLayer
+    ServiceLayer --> DatabaseLayer
+```
 
 ---
 
-## Improvements (June 2026)
+## Tech Stack & Dependencies
 
-- **Query Optimization**: Replaced N+1 folder file-count queries with single MongoDB aggregation (51 round-trips → 1)
-- **Download Safety**: File locking prevents deletion race conditions; download flag released after stream completes
-- **Share Route Security**: Removed legacy GET endpoint; share downloads now require POST with password submission
-- **Logging Reliability**: Activity logging wrapped in safe try-catch so database failures don't cascade to user operations
-- **Search UX**: Fixed dashboard search debounce to apply consistently on all queries (not just when typing)
-- **Blob Cleanup**: Delayed object URL revocation prevents browser download race conditions
-- **Path Portability**: Local file paths stored as relative (`uploads/uuid.jpg`) instead of absolute for server migration support
+### Frontend (`client/`)
+| Library / Technology | Version | Purpose |
+| :--- | :--- | :--- |
+| **React** | `^19.2.4` | UI framework with Concurrent Mode & hooks |
+| **React DOM** | `^19.2.4` | DOM bindings for React |
+| **Vite** | `^8.0.1` | Next-generation frontend bundler and HMR server |
+| **React Router DOM** | `^7.13.2` | Client-side routing, protected navigation, URL query handling |
+| **Tailwind CSS** | `^4.2.2` | Utility-first styling with `@tailwindcss/vite` modern CSS compiler |
+| **Axios** | `^1.14.0` | HTTP client with automatic Authorization headers & 401 token refresh queue |
+| **Lucide React** | `^1.7.0` | Modern SVG iconography across file cards, navigation, and modals |
+| **React Hot Toast** | `^2.6.0` | Non-blocking visual notification system |
 
-## Recent Changes (September 2026)
-
-- **File actions**: Added move and copy operations, plus improved rename and delete workflows.
-- **File discovery**: Added search, MIME-type filters, sorting and paginated results.
-- **Storage controls**: Added configurable per-user storage quotas.
-- **Account security**: Added authenticated password changes and stronger validation coverage.
-- **Interface**: Added file preview, context-menu actions, confirmation dialogs and updated dashboard/admin views.
-- **Upload safety**: Added file-type checks, upload limits and safer handling for local storage paths.
-
----
-
-## Tech Stack
-
-**Frontend**
-- React 19 + Vite
-- Tailwind CSS
-- Axios
-- React Router DOM
-
-**Backend**
-- Node.js + Express.js
-- MongoDB + Mongoose
-- JWT (access + refresh token auth)
-- bcryptjs
-- Multer
-- Zod
-- Cloudinary (optional)
-- Helmet
-- express-rate-limit
-- cookie-parser
-- uuid, cors, dotenv
-- file-type (magic-byte file validation).
+### Backend (`server/`)
+| Library / Technology | Version | Purpose |
+| :--- | :--- | :--- |
+| **Node.js** | `>=18.0.0` | Runtime environment (ESM dynamic imports + CommonJS support) |
+| **Express.js** | `^4.21.0` | Minimalist HTTP web framework |
+| **MongoDB & Mongoose** | `^8.6.0` | Object Data Modeling (ODM) with aggregation pipelines and compound indexes |
+| **JSONWebToken** | `^9.0.2` | Stateless signed access token generation & cryptographic verification |
+| **bcryptjs** | `^2.4.3` | Password hashing (12 salt rounds for users, 10 rounds for shared links) |
+| **Multer** | `^2.0.0` | `multipart/form-data` file ingestion stream handler |
+| **file-type** | `^19.0.0` | Magic-byte file validation to detect MIME-type spoofing |
+| **Zod** | `^3.23.8` | Declarative schema validation for request payloads |
+| **Helmet** | `^7.1.0` | Security headers (Content-Security-Policy, Cross-Origin policies) |
+| **express-rate-limit** | `^7.4.0` | IP-based request throttling across global, auth, and upload routes |
+| **cookie-parser** | `^1.4.6` | HTTP cookie extraction for protected refresh token parsing |
+| **Cloudinary** | `^2.10.0` | Cloud media management SDK for CDN uploads and streaming |
+| **uuid** | `^9.0.0` | Collision-proof unique filename & sharing token generation |
+| **cors** | `^2.8.6` | Cross-Origin Resource Sharing whitelist configuration |
+| **dotenv** | `^16.4.5` | Environment variable loader |
+| **nodemon** | `^3.1.4` | Development live-reload utility |
 
 ---
 
-## How I Structured It
-
-The backend is service-oriented — routes handle HTTP, controllers handle request/response, and services have the actual business logic. Storage is abstracted into its own layer which means switching between local and Cloudinary is just an env variable change, no code change needed.
-
-**Storage options:**
-- **Local** — files go to the `uploads/` folder on the server, good for dev and cheap hosting
-- **Cloudinary** — just add credentials in `.env` and it switches automatically
-
-The frontend also has a clean structure — pages, reusable components, hooks/context and API clients are all kept separate.
-
-### API Endpoints
-
-| Method | Route | What it does |
-|--------|-------|--------------|
-| POST | `/api/auth/register` | Register a new user |
-| POST | `/api/auth/login` | Login |
-| POST | `/api/auth/refresh` | Refresh access token |
-| POST | `/api/auth/logout` | Logout |
-| GET | `/api/auth/me` | Get logged in user |
-| PUT | `/api/auth/change-password` | Change the logged-in user's password |
-| POST | `/api/files/upload` | Upload a file |
-| GET | `/api/files` | List files with folder, search, type, sort and pagination filters |
-| DELETE | `/api/files/:id` | Delete a file |
-| PUT | `/api/files/:id/rename` | Rename a file |
-| GET | `/api/files/download/:id` | Download a file |
-| PUT | `/api/files/:id/move` | Move a file to a folder or the root |
-| POST | `/api/files/:id/copy` | Copy a file into a folder or the root |
-| POST | `/api/share/:fileId` | Create a share link |
-| GET | `/api/share/:token/info` | Get share link info (no password needed) |
-| POST | `/api/share/:token/download` | Download via share link (with optional password) |
-| GET | `/api/activity` | Get activity log |
-| GET | `/api/activity/analytics` | Get analytics |
-| POST | `/api/folders` | Create a new folder |
-| GET | `/api/folders` | List all folders |
-| DELETE | `/api/folders/:id` | Delete a folder (files move to root) |
-| GET | `/api/admin/stats` | Get platform-wide stats (admin) |
-| GET | `/api/admin/users` | List all users (admin) |
-| PATCH | `/api/admin/users/:id/status` | Suspend/activate a user (admin) |
-| PATCH | `/api/admin/users/:id/role` | Promote/demote user role (admin) |
-
-I'll add a proper Postman collection soon — it's on my to-do list.
-
----
-
-## Project Structure
+## File & Directory Structure
 
 ```
 SecureVault/
-├── client/                # Frontend (React + Vite)
-│   ├── public/
-│   ├── src/
-│   │   ├── components/
-│   │   │   ├── AdminRoute.jsx
-│   │   │   ├── AnalyticsPanel.jsx
-│   │   │   ├── ChangePasswordModal.jsx
-│   │   │   ├── ConfirmModal.jsx
-│   │   │   ├── ContextMenu.jsx
-│   │   │   ├── FileCard.jsx
-│   │   │   ├── FileIcon.jsx
-│   │   │   ├── FolderList.jsx
-│   │   │   ├── Navbar.jsx
-│   │   │   ├── PreviewModal.jsx
-│   │   │   ├── ProtectedRoute.jsx
-│   │   │   ├── SkeletonLoader.jsx
-│   │   │   └── UploadZone.jsx
-│   │   ├── context/
-│   │   │   ├── AuthContext.jsx
-│   │   │   └── useAuth.js
-│   │   ├── pages/
-│   │   │   ├── ActivityPage.jsx
-│   │   │   ├── AdminDashboardPage.jsx
-│   │   │   ├── DashboardPage.jsx
-│   │   │   ├── LoginPage.jsx
-│   │   │   └── SharedFilePage.jsx
-│   │   ├── services/
-│   │   │   └── api.js
-│   │   ├── App.jsx
-│   │   ├── index.css
-│   │   └── main.jsx
-│   ├── .env
-│   ├── .env.example
-│   ├── eslint.config.js
-│   ├── index.html
-│   ├── package-lock.json
-│   ├── package.json
-│   └── vite.config.js
-|
-├── server/                # Backend (Node + Express)
-│   ├── controllers/
-│   │   ├── activityController.js
-│   │   ├── adminController.js
-│   │   ├── authController.js
-│   │   ├── fileController.js
-│   │   ├── folderController.js
-│   │   └── shareController.js
-│   ├── middleware/
-│   │   ├── auth.js
-│   │   ├── errorHandler.js
-│   │   ├── upload.js
-│   │   └── validate.js
-│   ├── models/
-│   │   ├── ActivityLog.js
-│   │   ├── File.js
-│   │   ├── Folder.js
-│   │   ├── RefreshToken.js
-│   │   ├── SharedLink.js
-│   │   └── User.js
-│   ├── routes/
-│   │   ├── activityRoutes.js
-│   │   ├── adminRoutes.js
-│   │   ├── authRoutes.js
-│   │   ├── fileRoutes.js
-│   │   ├── folderRoutes.js
-│   │   └── shareRoutes.js
-│   ├── scripts/
-│   │   └── createAdmin.js
-│   ├── services/
-│   │   ├── activityService.js
-│   │   └── uploadService.js
-│   ├── utils/
-│   │   ├── encryption.js
-│   │   ├── escapeRegex.js
-│   │   ├── generateToken.js
-│   │   ├── logger.js
-│   │   ├── streamRemoteFile.js
-│   │   └── timeParser.js
-│   ├── .env
-│   ├── .env.example
-│   ├── app.js
-│   ├── package-lock.json
-│   ├── package.json
-│   └── server.js
-├── .gitignore
-└── README.md
+├── .gitignore                          # Git exclusions (uploads, logs, node_modules, envs)
+├── README.md                           # Comprehensive documentation & reference
+├── PROJECT_HANDBOOK.md                 # Project development handbook
+├── Screenshots/                        # Platform preview images
+│   ├── Activity.png
+│   ├── Admin Dashboard.png
+│   ├── Dashboard.png
+│   ├── Share.png
+│   ├── Sign In.png
+│   └── Sign Up.png
+│
+├── client/                             # Frontend Application (React 19 + Vite)
+│   ├── .env                            # Client environment variables (local)
+│   ├── .env.example                    # Template for client environment
+│   ├── eslint.config.js                # ESLint flat config
+│   ├── index.html                      # HTML entry template
+│   ├── package.json                    # Client dependencies & scripts
+│   ├── vite.config.js                  # Vite configuration with React & Tailwind plugins
+│   └── src/
+│       ├── main.jsx                    # React entrypoint mounting StrictMode
+│       ├── App.jsx                     # Route declarations, Toast provider, AuthProvider
+│       ├── index.css                   # Tailwind v4 directives, custom theme, animations
+│       ├── context/
+│       │   ├── AuthContext.jsx         # In-memory token management, session verify, login/logout
+│       │   └── useAuth.js              # Custom hook consumer for AuthContext
+│       ├── services/
+│       │   └── api.js                  # Axios client, 401 retry queue, namespaced API calls
+│       ├── pages/
+│       │   ├── LoginPage.jsx           # Tabbed Sign In / Sign Up form with validation
+│       │   ├── DashboardPage.jsx       # File grid/list, breadcrumbs, search, filters, pagination
+│       │   ├── ActivityPage.jsx        # Audit log timeline & filter controls
+│       │   ├── AdminDashboardPage.jsx  # Platform metrics, user status & role management
+│       │   └── SharedFilePage.jsx      # Public download portal for password/expiry links
+│       └── components/
+│           ├── AdminRoute.jsx          # Protected route guard verifying user.role === 'admin'
+│           ├── AnalyticsPanel.jsx      # Storage usage charts & category breakdowns
+│           ├── ChangePasswordModal.jsx # User self-service password update dialog
+│           ├── ConfirmModal.jsx        # Destructive action confirmation modal
+│           ├── ContextMenu.jsx         # Custom right-click menu for file actions
+│           ├── FileCard.jsx            # Interactive file card with preview & menu triggers
+│           ├── FileIcon.jsx            # MIME-type aware dynamic icon component
+│           ├── FolderList.jsx          # Folder row with file count badges and creation input
+│           ├── Navbar.jsx              # Navigation header with storage stats & user controls
+│           ├── PreviewModal.jsx        # In-browser preview for images, PDFs, and text
+│           ├── ProtectedRoute.jsx      # Route guard requiring valid session
+│           ├── SkeletonLoader.jsx      # Shimmer loading placeholders
+│           └── UploadZone.jsx          # Drag-and-drop file upload container with progress
+│
+└── server/                             # Backend Application (Node.js + Express + Mongoose)
+    ├── .env                            # Server environment variables (local)
+    ├── .env.example                    # Template for backend environment
+    ├── package.json                    # Backend dependencies, scripts & engine config
+    ├── server.js                       # Server entrypoint, port hunter (5000-5020), DB bootstrap
+    ├── app.js                          # Express configuration, security middleware, route registration
+    ├── controllers/
+    │   ├── activityController.js       # Activity log retrieval & multi-facet analytics pipeline
+    │   ├── adminController.js          # User moderation, role promotion, platform statistics
+    │   ├── authController.js           # Registration, login, token family rotation, password changes
+    │   ├── fileController.js           # File CRUD, copy, move, download lock, quota enforcement
+    │   ├── folderController.js         # Folder CRUD, aggregation lookup for file counts
+    │   └── shareController.js          # Shared link creation, atomic download decrement
+    ├── middleware/
+    │   ├── auth.js                     # protect (JWT verification) & requireAdmin guards
+    │   ├── errorHandler.js             # Centralized error handler & AppError operational wrapper
+    │   ├── upload.js                   # Multer storage, magic byte inspection & SVG sanitization
+    │   └── validate.js                 # Zod validation middleware factory and schemas
+    ├── models/
+    │   ├── ActivityLog.js              # User & admin audit trail records
+    │   ├── File.js                     # File metadata, storage pointers, lock flags
+    │   ├── Folder.js                   # Folder organizational schema with unique name index
+    │   ├── RefreshToken.js             # SHA-256 hashed refresh tokens with family tracking & TTL
+    │   ├── SharedLink.js               # UUID-based share URLs with bcrypt passwords & limits
+    │   └── User.js                     # User entity with bcrypt pre-save hashing & role fields
+    ├── routes/
+    │   ├── activityRoutes.js           # /api/activity endpoints
+    │   ├── adminRoutes.js              # /api/admin endpoints
+    │   ├── authRoutes.js               # /api/auth endpoints
+    │   ├── fileRoutes.js               # /api/files endpoints
+    │   ├── folderRoutes.js             # /api/folders endpoints
+    │   └── shareRoutes.js              # /api/share endpoints
+    ├── scripts/
+    │   └── createAdmin.js              # Zero-attack-surface CLI script to promote first admin
+    ├── services/
+    │   ├── activityService.js          # Safe non-blocking activity logger
+    │   └── uploadService.js            # Storage facade (local disk vs Cloudinary CDN)
+    ├── utils/
+    │   ├── encryption.js               # AES-256-GCM encryption & decryption utility (V2.0)
+    │   ├── escapeRegex.js              # ReDoS mitigation utility for string queries
+    │   ├── generateToken.js            # Access token (JWT) & refresh token (crypto) generators
+    │   ├── logger.js                   # ANSI color-coded console logger with activity tagging
+    │   ├── streamRemoteFile.js         # Streaming proxy for remote Cloudinary downloads
+    │   └── timeParser.js               # Duration parser (e.g., '15m', '7d') to milliseconds
+    └── uploads/                        # Local file repository (`.gitkeep` preserved)
+```
+
+---
+
+## Core Workflows & Implementation Details
+
+### 1. Authentication & Token Lifecycle
+
+SecureVault implements an enterprise authentication flow designed to prevent both Cross-Site Scripting (XSS) and Cross-Site Request Forgery (CSRF) exploits:
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor User
+    participant Client as React Client (AuthContext)
+    participant Server as Express Server (authController)
+    participant DB as MongoDB (RefreshToken)
+
+    User->>Client: Enters credentials (email, password)
+    Client->>Server: POST /api/auth/login
+    Server->>Server: Validate password via bcrypt.compare (12 rounds)
+    Server->>DB: Store SHA-256 hashed refresh token with family UUID
+    Server-->>Client: Returns Access Token in JSON body + Refresh Token in httpOnly Cookie
+    Client->>Client: Stores Access Token in React memory state (NEVER localStorage)
+    
+    Note over Client, Server: Access token expires after 15 minutes
+    
+    Client->>Server: GET /api/files (Token expired -> 401)
+    Client->>Server: POST /api/auth/refresh (Sends httpOnly cookie automatically)
+    Server->>DB: Atomic findOneAndUpdate({ tokenHash, used: false })
+    alt Token was already used (Reuse Detected)
+        Server->>DB: Invalidate ALL tokens in family (Session Hijack Prevention)
+        Server-->>Client: 401 Unauthorized ("Session compromised")
+        Client->>Client: Trigger logout & redirect to /login
+    else Token is valid
+        Server->>DB: Mark old token used: true, create new token in same family
+        Server-->>Client: New Access Token (JSON) + New Refresh Token (httpOnly Cookie)
+        Client->>Server: Replays original queued request with new Access Token
+    end
+```
+
+- **In-Memory Access Tokens**: The short-lived JWT access token (`15m`) is stored exclusively in React memory (`AuthContext`). It is never stored in `localStorage` or `sessionStorage`, eliminating token theft via malicious XSS scripts.
+- **`httpOnly` Refresh Cookie**: The long-lived refresh token (`7d`) is saved inside an `httpOnly`, `sameSite: strict` (production) cookie inaccessible to JavaScript.
+- **SHA-256 Storage**: Raw refresh tokens are never persisted in the database; only their cryptographic SHA-256 hashes are stored.
+- **Token Family & Rotation**: When a refresh token is exchanged, it is marked as `used: true`, and a new token is minted within the same `family`.
+- **Automatic Reuse Detection**: If a compromised or stolen refresh token is used a second time, the server identifies the duplicate exchange and immediately purges the entire token family, invalidating all related sessions.
+- **Concurrent Request Grace Window**: To accommodate React 19 `StrictMode` double-invocation and fast parallel requests, a 10-second grace window prevents false-positive family invalidations on concurrent refreshes.
+
+---
+
+### 2. File Ingestion & Security Validation
+
+Files submitted to `POST /api/files/upload` undergo a multi-layered inspection pipeline before touching persistent storage:
+
+```
+[HTTP Request]
+       │
+       ▼
+[express-rate-limit] ──► 10 uploads per minute per IP
+       │
+       ▼
+[Multer Storage] ──────► Saves temp file with UUID + sanitized extension in /uploads
+       │
+       ▼
+[Extension Blocklist] ─► Rejects .exe, .bat, .cmd, .sh, .msi, .com, .scr, .vbs, .js, .dll
+       │
+       ▼
+[MIME Whitelist] ──────► Allows standard images, PDFs, office docs, CSVs, plain text
+       │
+       ▼
+[Magic Byte Check] ────► Reads actual binary headers using `file-type`
+       │                (Stops renamed executables like "virus.exe" -> "photo.jpg")
+       ▼
+[Text & SVG AST Scan] ─► For text files: checks for null bytes (disguised binaries)
+       │                For SVGs: checks for <script>, on* event handlers, javascript:, iframes
+       ▼
+[Storage Quota Check] ─► Aggregates existing user file sizes; verifies against MAX_USER_STORAGE
+       │
+       ▼
+[Persistent Storage] ──► Local disk storage OR Cloudinary upload based on environment config
+       │
+       ▼
+[MongoDB File Record] ─► Saves metadata, size, mimeType, folder association
+```
+
+---
+
+### 3. Storage Abstraction (Local Disk vs Cloudinary)
+
+SecureVault abstracts file persistence through `server/services/uploadService.js`. Switching between local disk storage and cloud storage requires zero application code changes:
+
+- **Local Storage (Default)**:
+  - Stored inside `server/uploads/`.
+  - Renamed using UUIDs (`uuidv4() + ext`) to guarantee collision-free directories.
+  - Local paths are stored relatively (`uploads/filename.ext`) for easy server migration and path portability.
+  - Path traversal protections resolve paths against `path.resolve(__dirname, '..', 'uploads')` to prevent directory traversal exploits.
+- **Cloudinary CDN (Optional)**:
+  - Enabled automatically when `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, and `CLOUDINARY_API_SECRET` are provided in `.env`.
+  - Files are uploaded to the `securevault` cloud folder.
+  - Temp files on local disk are deleted immediately following cloud confirmation.
+  - Downloads are streamed through the backend via `streamRemoteFile.js` with `Content-Disposition: attachment` headers, ensuring secure delivery.
+
+---
+
+### 4. File Operations
+
+#### Download Concurrency & Deletion Locking
+To prevent race conditions where a user deletes a file while another user is downloading or streaming it:
+1. `downloadFile` sets `isDownloading: true` on the file document.
+2. The HTTP response registers listeners for both `finish` and `close` events, clearing `isDownloading: false` upon completion.
+3. If `deleteFile` is invoked while `isDownloading: true`, the request is rejected with `409 Conflict`.
+4. If a server crashes during a stream, locks older than 10 minutes (`STALE_LOCK_MS`) are automatically broken, and `server.js` clears any orphaned locks upon startup.
+
+#### Physical File Duplication (Copy)
+When a user copies a file via `POST /api/files/:id/copy`:
+1. Storage quotas are checked to ensure sufficient space.
+2. Names are assigned dynamically, following Google Drive conventions: `filename (copy)`, `filename (2)`, `filename (3)`.
+3. For local storage, byte-level duplication is performed via `fs.copyFileSync` into a new UUID target.
+4. For Cloudinary storage, the remote file is duplicated server-side via the Cloudinary API.
+5. A new `File` record is saved, maintaining folder integrity.
+
+#### File Movement (Move)
+Files can be organized into user-owned folders or returned to the root level (`folderId: null`) via `PUT /api/files/:id/move`, verifying target folder ownership before applying the update.
+
+---
+
+### 5. Secure Link Sharing
+
+SecureVault supports secure, link-based file sharing through `SharedLink`:
+- **Unique Tokens**: Links use crypto-random UUIDs (`/shared/:token`).
+- **Optional Bcrypt Passwords**: Link passwords are hashed using `bcrypt` (10 salt rounds). Plaintext passwords are never saved.
+- **Configurable Expiration**: Links support custom expiration windows in hours (`expiryDate`).
+- **Atomic Download Counter**: Downloads decrement available limits using an atomic MongoDB operation:
+  ```javascript
+  await SharedLink.findOneAndUpdate(
+    {
+      _id: linkId,
+      $and: [
+        { $or: [{ downloadLimit: null }, { $expr: { $lt: ['$downloadCount', '$downloadLimit'] } }] },
+        { $or: [{ expiryDate: null }, { expiryDate: { $gt: new Date() } }] }
+      ]
+    },
+    { $inc: { downloadCount: 1 } },
+    { new: true }
+  );
+  ```
+  This eliminates race conditions during concurrent link downloads.
+- **POST-Only Downloads**: Downloading shared files requires `POST /api/share/:token/download`, ensuring passwords cannot be intercepted via URL logs or browser history.
+
+---
+
+### 6. Folder System & MongoDB Aggregation
+
+Folders use a flat structure with unique names per user (`userId + name`). 
+
+To eliminate the **N+1 query problem** (which previously caused 50+ roundtrips for 50 folders), `getFolders` computes file counts using a single MongoDB aggregation pipeline:
+
+```javascript
+const foldersWithCount = await Folder.aggregate([
+  { $match: { userId: req.user._id } },
+  {
+    $lookup: {
+      from: 'files',
+      localField: '_id',
+      foreignField: 'folderId',
+      as: 'files',
+    },
+  },
+  { $addFields: { fileCount: { $size: '$files' } } },
+  { $project: { files: 0 } },
+  { $sort: { createdAt: -1 } },
+]);
+```
+
+When a folder is deleted, associated files are automatically moved to the root level (`folderId = null`), preventing accidental file loss.
+
+---
+
+### 7. Admin Governance & Privacy Safeguards
+
+The Admin portal (`/admin`) provides platform oversight while maintaining strict privacy boundaries:
+- **Zero File Access**: Admins cannot view, download, or delete user files via the API, maintaining end-to-end user privacy.
+- **Self-Lockout Prevention**:
+  - Admins cannot suspend or disable their own account.
+  - Admins cannot demote their own role.
+  - The last remaining admin on the platform cannot be demoted.
+- **CLI Bootstrap**: The initial administrator is promoted exclusively via the command line (`node scripts/createAdmin.js your@email.com`), avoiding insecure default credentials or public signup flags.
+- **Audit Logging**: Every administrative action (suspensions, activations, promotions, demotions) generates a permanent entry in `ActivityLog`.
+
+---
+
+### 8. Audit Logging & Real-time Analytics
+
+Every critical action is logged to the `ActivityLog` collection:
+`UPLOAD`, `DOWNLOAD`, `DELETE`, `RENAME`, `MOVE`, `COPY`, `SHARE`, `LOGIN`, `REGISTER`, `CREATE_FOLDER`, `DELETE_FOLDER`, `SUSPEND_USER`, `ACTIVATE_USER`, `PROMOTE_ADMIN`, `DEMOTE_ADMIN`, `CHANGE_PASSWORD`.
+
+- **Safe Execution**: Database logging is wrapped in a non-blocking try-catch; database logging failures will not disrupt the user's primary file operation.
+- **Analytics Aggregations**: The `/api/activity/analytics` endpoint runs four parallel aggregation pipelines:
+  1. Total storage used and total file count.
+  2. File distribution grouped by MIME category (Images, PDFs, Documents, Other).
+  3. Last 5 activities with timestamps and actor details.
+  4. 7-day upload volume trend grouped by date string (`YYYY-MM-DD`).
+
+---
+
+## API Reference
+
+### Authentication (`/api/auth`)
+
+| Method | Endpoint | Access | Rate Limit | Description | Request Body / Schema |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `POST` | `/api/auth/register` | Public | 5 req / 15m | Registers new user account | `{ name, email, password }` (Zod: 8+ chars, upper, lower, number, special) |
+| `POST` | `/api/auth/login` | Public | 5 req / 15m | Authenticates user | `{ email, password }` |
+| `POST` | `/api/auth/refresh` | Public | 100 req / 15m | Exchanges refresh cookie for new JWT | None (Reads `refreshToken` httpOnly cookie) |
+| `POST` | `/api/auth/logout` | Public | 100 req / 15m | Invalidates refresh token & clears cookie | None |
+| `GET` | `/api/auth/me` | Protected | 100 req / 15m | Returns profile of authenticated user | Headers: `Authorization: Bearer <token>` |
+| `PUT` | `/api/auth/change-password` | Protected | 100 req / 15m | Changes password & revokes existing sessions | `{ currentPassword, newPassword }` |
+
+---
+
+### File Management (`/api/files`)
+
+| Method | Endpoint | Access | Query Parameters | Description |
+| :--- | :--- | :--- | :--- | :--- |
+| `POST` | `/api/files/upload` | Protected | None | Uploads file (10 req/min limit). Form field: `file`, optional: `folderId` |
+| `GET` | `/api/files` | Protected | `page` (default: 1), `limit` (default: 20, max: 50), `folderId` (`root` or ID), `search` (name regex), `type` (`image`, `pdf`, `document`), `sort` (`name_asc`, `name_desc`, `date_asc`, `date_desc`, `size_asc`, `size_desc`) | Retrieves paginated file list with total pages & metadata |
+| `GET` | `/api/files/download/:id` | Protected | None | Streams file download with download-lock protection |
+| `PUT` | `/api/files/:id/rename` | Protected | None | Renames file: `{ newName }` |
+| `PUT` | `/api/files/:id/move` | Protected | None | Moves file to new folder: `{ folderId: string \| null }` |
+| `POST` | `/api/files/:id/copy` | Protected | None | Duplicates file: `{ folderId?: string \| null }` |
+| `DELETE`| `/api/files/:id` | Protected | None | Permanently deletes file & cleans up storage + shared links |
+
+---
+
+### Folder Operations (`/api/folders`)
+
+| Method | Endpoint | Access | Description | Request Payload |
+| :--- | :--- | :--- | :--- | :--- |
+| `POST` | `/api/folders` | Protected | Creates new folder | `{ name: string }` (1-100 chars) |
+| `GET` | `/api/folders` | Protected | Lists all user folders with aggregated `fileCount` | None |
+| `DELETE`| `/api/folders/:id` | Protected | Deletes folder; resets associated files to root | None |
+
+---
+
+### File Sharing (`/api/share`)
+
+| Method | Endpoint | Access | Description | Payload / Parameters |
+| :--- | :--- | :--- | :--- | :--- |
+| `POST` | `/api/share/:fileId` | Protected | Creates shareable link with optional security | `{ expiryHours?: number, password?: string, downloadLimit?: number }` |
+| `GET` | `/api/share/:token/info` | Public | Returns file metadata, expiry, password requirement | None |
+| `POST` | `/api/share/:token/download`| Public | Downloads shared file with optional password verification | `{ password?: string }` |
+
+---
+
+### Activity & Analytics (`/api/activity`)
+
+| Method | Endpoint | Access | Description |
+| :--- | :--- | :--- | :--- |
+| `GET` | `/api/activity` | Protected | Paginated audit trail. Filters: `?page=1&limit=20&action=UPLOAD` |
+| `GET` | `/api/activity/analytics` | Protected | Aggregated analytics: total storage, file distribution by type, upload trends |
+
+---
+
+### Platform Administration (`/api/admin`)
+
+| Method | Endpoint | Access | Description |
+| :--- | :--- | :--- | :--- |
+| `GET` | `/api/admin/stats` | Admin Only | Platform statistics: total users, total files, storage consumed, user breakdowns |
+| `GET` | `/api/admin/users` | Admin Only | Paginated user management list with search: `?page=1&limit=20&search=xyz` |
+| `PATCH`| `/api/admin/users/:id/status`| Admin Only | Updates user status: `{ status: "active" \| "suspended" \| "disabled" }` |
+| `PATCH`| `/api/admin/users/:id/role` | Admin Only | Promotes/demotes user: `{ role: "user" \| "admin" }` |
+
+---
+
+### System Diagnostics
+
+| Method | Endpoint | Access | Description |
+| :--- | :--- | :--- | :--- |
+| `GET` | `/api/health` | Public | Service health check returning uptime and current `maxFileSize` setting |
+
+---
+
+## Database Models & Indexes
+
+```mermaid
+erDiagram
+    User ||--o{ File : owns
+    User ||--o{ Folder : owns
+    User ||--o{ RefreshToken : issues
+    User ||--o{ ActivityLog : generates
+    User ||--o{ SharedLink : creates
+    Folder ||--o{ File : contains
+    File ||--o{ SharedLink : targets
+
+    User {
+        ObjectId _id PK
+        string name
+        string email UK
+        string password
+        string role "user | admin"
+        string status "active | suspended | disabled"
+        datetime createdAt
+        datetime updatedAt
+    }
+
+    File {
+        ObjectId _id PK
+        ObjectId userId FK
+        string fileName UK
+        string originalName
+        string filePath
+        number size
+        string mimeType
+        ObjectId folderId FK
+        string storageType "local | cloudinary"
+        string publicId
+        boolean isDownloading
+        string encryptionIV
+        string encryptionAuthTag
+        datetime createdAt
+    }
+
+    Folder {
+        ObjectId _id PK
+        string name
+        ObjectId userId FK
+        datetime createdAt
+    }
+
+    SharedLink {
+        ObjectId _id PK
+        ObjectId fileId FK
+        string token UK
+        datetime expiryDate
+        string password
+        number downloadLimit
+        number downloadCount
+        ObjectId createdBy FK
+        datetime createdAt
+    }
+
+    RefreshToken {
+        ObjectId _id PK
+        ObjectId userId FK
+        string tokenHash UK
+        string family
+        boolean used
+        datetime expiresAt "TTL index"
+    }
+
+    ActivityLog {
+        ObjectId _id PK
+        ObjectId userId FK
+        string action
+        string resourceType "file | folder | user"
+        ObjectId resourceId
+        string resourceName
+        mixed details
+        string ipAddress
+        datetime createdAt
+    }
+```
+
+### Key Database Indexes
+
+- **User**:
+  - `{ email: 1 }` (Unique)
+- **File**:
+  - `{ userId: 1, folderId: 1 }` (Compound index for fast folder filtering)
+  - `{ folderId: 1 }` (Required for `$lookup` join operations in folder aggregations)
+  - `{ fileName: 1 }` (Unique UUID filename)
+- **Folder**:
+  - `{ userId: 1, name: 1 }` (Unique: prevents duplicate folder names per user)
+- **RefreshToken**:
+  - `{ tokenHash: 1 }` (Unique: fast hash lookups)
+  - `{ family: 1 }` (Fast invalidation of token chains during reuse events)
+  - `{ expiresAt: 1 }` (`expireAfterSeconds: 0`: Native MongoDB TTL automatic cleanup)
+- **SharedLink**:
+  - `{ token: 1 }` (Unique: fast public link routing)
+- **ActivityLog**:
+  - `{ userId: 1, createdAt: -1 }` (Optimized for user timeline queries)
+
+---
+
+## Environment Variables
+
+### Backend Configuration (`server/.env`)
+
+```env
+# ─── Server Configuration ───
+PORT=5000
+NODE_ENV=development
+
+# ─── MongoDB Database Connection ───
+MONGO_URI=mongodb+srv://<username>:<password>@cluster.mongodb.net/securevault?retryWrites=true&w=majority
+
+# ─── JWT Authentication ───
+# Generate with: node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
+JWT_SECRET=your_32_byte_secure_hex_jwt_secret
+JWT_ACCESS_EXPIRES_IN=15m
+JWT_REFRESH_EXPIRES_IN=7d
+
+# ─── Storage & Quota Limits (Bytes) ───
+# 5242880 = 5MB file upload limit
+MAX_FILE_SIZE=5242880
+
+# 104857600 = 100MB per-user storage quota (Code fallback: 500MB if unset)
+MAX_USER_STORAGE=104857600
+
+# ─── Frontend Client Origin (CORS) ───
+CLIENT_URL=http://localhost:5173
+
+# ─── Cloudinary Storage (Optional — Leave blank for local disk storage) ───
+CLOUDINARY_CLOUD_NAME=
+CLOUDINARY_API_KEY=
+CLOUDINARY_API_SECRET=
+
+# ─── File Encryption at Rest (Optional V2.0 Flag) ───
+# FILE_ENCRYPTION_KEY=
+```
+
+### Frontend Configuration (`client/.env`)
+
+```env
+# ─── API Target ───
+VITE_API_URL=http://localhost:5000/api
 ```
 
 ---
 
 ## Getting Started
 
-### 1. Clone the repo
+### Prerequisites
 
-```bash
-git clone https://github.com/abhayvf07/securevault.git
-cd securevault
-```
-
-### 2. Setup the backend
-
-```bash
-cd server
-npm install
-```
-
-Create a `.env` file (you can copy `.env.example` and fill in the values):
-
-```env
-PORT=5000
-NODE_ENV=development
-MONGO_URI=mongodb+srv://your_user:your_password@cluster.mongodb.net/securevault
-JWT_SECRET=generate_random_secret_here
-JWT_ACCESS_EXPIRES_IN=15m
-JWT_REFRESH_EXPIRES_IN=7d
-MAX_FILE_SIZE=5242880
-MAX_USER_STORAGE=104857600
-CLIENT_URL=http://localhost:5173
-
-# leave blank if you want to use local storage
-CLOUDINARY_CLOUD_NAME=
-CLOUDINARY_API_KEY=
-CLOUDINARY_API_SECRET=
-
-# Optional AES-256-GCM encryption key for files stored locally
-# FILE_ENCRYPTION_KEY=generate_a_64_character_hex_key
-```
-
-You can generate secure JWT secrets like this:
-```bash
-node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
-```
-
-Start the backend:
-```bash
-npm run dev
-```
-
-It'll run on `http://localhost:5000`. If that port is busy it'll automatically try the next one.
-
-#### Admin Setup
-
-After registering your first account normally, promote it to admin via the CLI:
-
-```bash
-cd server
-node scripts/createAdmin.js your@email.com
-```
-
-This is intentionally CLI-only — you need shell access to run it, which is the correct security bar for creating the first admin. Once an admin exists, they can promote other users from the Admin Dashboard in the UI.
+- **Node.js**: `v18.0.0` or higher (`node -v`)
+- **npm**: `v9.0.0` or higher
+- **MongoDB**: Local MongoDB instance or MongoDB Atlas cluster connection string
 
 ---
 
-### 3. Setup the frontend
+### Backend Setup
 
-```bash
-cd client
-npm install
-```
+1. **Navigate to the server directory**:
+   ```bash
+   cd server
+   ```
 
-Optionally create a `.env` file (defaults to `http://localhost:5000/api` if you skip this):
-```env
-VITE_API_URL=http://localhost:5000/api
-```
+2. **Install dependencies**:
+   ```bash
+   npm install
+   ```
 
-```bash
-npm run dev
-```
+3. **Configure environment variables**:
+   ```bash
+   cp .env.example .env
+   ```
+   *Edit `.env` and configure `MONGO_URI` and `JWT_SECRET`.*
 
-Frontend runs on `http://localhost:5173`.
-
----
-
-### 4. Running Tests
-
-Test coverage is currently being restored — see the "What I Want to Add Next" section.
-
----
-
-## Security — what I implemented and why
-
-This was honestly the most fun part to work on. Security is usually treated as an afterthought in student projects so I made it a priority here.
-
-**Auth & Authorization**
-- Access token lives in memory only — not localStorage, so XSS can't steal it
-- Refresh token stored in httpOnly cookie — JavaScript can't access it at all
-- Token rotation on every refresh — tokens are SHA-256 hashed before storage, and reuse detection invalidates the entire session chain if a rotated-out token is replayed
-- Role-based access control — admin routes check `req.user.role` via live DB lookup (no stale-token window)
-- Admin-only middleware (`requireAdmin`) gates all `/api/admin/*` endpoints
-- Self-lockout prevention — admins can't demote themselves or the last remaining admin
-- Every file operation checks ownership — can't access someone else's file by guessing an ID (IDOR protection)
-- Invalid or expired tokens automatically log the user out
-
-**File Security**
-- Magic byte validation — I check the actual file content, not just the extension (so you can't rename a `.exe` to `.jpg` and sneak it through)
-- Dangerous extensions are blocked — `.exe`, `.bat`, `.sh`, `.dll` etc.
-- Files get a UUID name on disk — original filename never touches storage
-- Path traversal protection — uploads can't escape their directory
-- File locking during download prevents deletion race conditions
-- Local file paths stored as relative paths for portability across servers
-- File size limit — 5MB by default, configurable in env
-
-**API Security**
-- Rate limiting — 100 req/15min general, 5 req/15min on auth routes, 10 req/min on uploads
-- Share download route is POST-only (prevents direct link bypass of password protection)
-- Zod validates all user input before it reaches business logic
-- Helmet sets security headers automatically
-- CORS is locked to the configured `CLIENT_URL` only
-- Activity logging is non-blocking so database errors don't break user operations
-
-**Passwords**
-- Strong password policy enforced at signup
-- Share link passwords are bcrypt hashed (10 salt rounds) — never stored as plain text
+4. **Start the development server**:
+   ```bash
+   npm run dev
+   ```
+   *The backend starts on `http://localhost:5000`. If port 5000 is occupied, the dynamic port manager will test up to 20 incremental ports (`5001-5020`).*
 
 ---
 
-## Deployment
+### Bootstrap Initial Admin via CLI
 
-**Frontend** → Vercel or Netlify. Just run `npm run build` and deploy the `dist/` folder.
+To maintain zero HTTP attack surface, the first administrator must be promoted via the CLI:
 
-**Backend** → Render or Railway. Set all env variables in the dashboard before deploying.
-
-Things to do before going to production:
-1. Generate new JWT secrets — never reuse dev ones in production
-2. Set `NODE_ENV=production`
-3. Set up MongoDB with a replica set (needed for transactions)
-4. Enable HTTPS and set `secure: true` on cookies
-5. Update `CLIENT_URL` to your real frontend URL
-6. Set up proper logging and monitoring
+1. Register an account using the frontend or `POST /api/auth/register`.
+2. Run the admin bootstrapping script:
+   ```bash
+   cd server
+   node scripts/createAdmin.js your-email@example.com
+   ```
+3. The user is immediately promoted to `role: "admin"`. The user can now access the `/admin` portal in the web interface and promote additional administrators as needed.
 
 ---
 
-## What I Want to Add Next
+### Frontend Setup
 
-- Deploy the whole stack (frontend + backend + database)
-- Unit tests for auth, file operations, and share links
-- Real-time notifications for shared file downloads
-- Swagger/OpenAPI docs for easier API exploration
-- Activity log archival strategy for large deployments
+1. **Navigate to the client directory**:
+   ```bash
+   cd ../client
+   ```
 
-### Expert-Level Improvements I'm Planning
+2. **Install dependencies**:
+   ```bash
+   npm install
+   ```
 
-These are the deeper, production-grade changes I want to tackle once the core features are stable. They're the kind of things that separate a project that "works on my machine" from one that survives years of real-world use.
+3. **Configure environment variables (Optional)**:
+   ```bash
+   cp .env.example .env
+   ```
 
-**Transactional Uploads**
-The share-link download counter already uses MongoDB's native atomic operators (`findOneAndUpdate` with `$inc`), so concurrent downloads are handled correctly at the database level — no race conditions. The remaining gap is in the upload flow, which does three things in sequence: save the file to disk, create the database record, and log the activity. If the server crashes between any of those steps, you could end up with an orphaned file on disk with no matching DB row, or a database entry pointing to a file that never finished writing. The fix is wrapping that entire sequence in a MongoDB transaction (which requires a replica set — something the deployment notes already recommend) or using a short-lived distributed lock. Either way, the goal is making the upload pipeline all-or-nothing: it either fully succeeds or fully rolls back, no in-between states.
-
-**Background Reconciliation Worker**
-Even with transactions, things can go wrong over months and years of production use — a deploy gone bad, a manual fix that missed a step, a disk that filled up mid-write. I want to add a lightweight background job (cron-style or using MongoDB change streams) that periodically scans the `uploads/` directory and compares it against the `File` collection. Any file on disk without a matching database document gets flagged (and optionally cleaned up), and any database record pointing to a missing file gets reported. It's the kind of operational tooling that gives you confidence the system is healthy without having to manually dig through logs.
-
-**S3 (or Object Store) as a True Third Storage Backend**
-The existing storage abstraction already makes switching between local and Cloudinary a one-line env change, which means adding S3 as a third option is a clean extension rather than a rewrite. But I don't just want to proxy uploads through the Node server the way local storage does — the real win is using presigned URLs so clients upload directly to S3 and download directly from S3, completely bypassing the server for the heavy data transfer. This would meaningfully improve throughput and cut server memory pressure for larger files, since the Node process never has to buffer file contents in memory at all.
-
-**SVG Upload Hardening**
-This one's a security gap I'm aware of. `image/svg+xml` is currently in the allowed MIME types list, which makes sense since SVGs are a common image format. But SVGs are XML under the hood, and they can embed `<script>` tags, event handlers, and external resource references — making them a known stored-XSS vector if they're ever served back to a browser with a renderable content type. The fix is either running every uploaded SVG through a server-side sanitizer (something like DOMPurify or sanitize-html configured to strip scripts and dangerous attributes) before persisting it, or simply removing SVG from the allowed list entirely and offering a server-side PNG/JPEG rendering fallback for icon use cases. Either approach closes the gap cleanly without hurting the user experience.
-
----
-
-## Testing
-
-Test coverage is planned and the project structure supports it cleanly. Priority tests to add: auth endpoints, share link download-limit enforcement, and file upload validation.
+4. **Start the Vite development server**:
+   ```bash
+   npm run dev
+   ```
+   *The application will be accessible at `http://localhost:5173`.*
 
 ---
 
-## Contributing
+## Security Matrix & Threat Mitigations
 
-Feel free to fork and open a PR if you want to add something or fix a bug. If it's a bigger change, open an issue first so we can talk about it.
+| Threat Vector | Mitigation Strategy | Implementation Details |
+| :--- | :--- | :--- |
+| **XSS Token Theft** | Memory-Only Token Storage | Access tokens are kept in React memory; refresh tokens are stored in `httpOnly`, `sameSite` cookies inaccessible to JavaScript. |
+| **Stolen Refresh Token Reuse** | Token Family Invalidation | When a rotated token is re-submitted, the entire family is deleted immediately, revoking all active sessions. |
+| **MIME Spoofing Attacks** | Magic Byte Binary Inspection | Uses `file-type` to inspect binary signatures, preventing `.exe` payloads disguised as `.jpg`. |
+| **Stored XSS via SVG** | AST & Event Handler Scanning | Inspects SVGs for `<script>`, `onload`, `onclick`, `javascript:`, `<object>`, and `<iframe>` before saving. |
+| **Executable Script Uploads** | Extension Blocklist | Direct rejection of `.exe`, `.bat`, `.cmd`, `.sh`, `.msi`, `.dll`, `.vbs`, `.js`, etc. |
+| **Path Traversal Attacks** | Canonical Path Resolution | Local operations enforce `resolvedPath.startsWith(uploadsDir + path.sep)`. |
+| **Brute-Force Attacks** | Tiered Rate Limiting | Strict limiting (5 requests/15 mins) on `/api/auth/login` and `/api/auth/register`. |
+| **IDOR (Unauthorized Access)** | Ownership Verification | Every file, folder, and download operation verifies `file.userId === req.user._id`. |
+| **ReDoS (Regex Denial of Service)** | String Sanitization | All user queries pass through `escapeRegex()` before `$regex` database operations. |
+| **Download Race Conditions** | Mutex Concurrency Flag | `isDownloading: true` prevents file deletion during an active download stream. |
+| **Shared Link Over-downloading** | Atomic Decrement Operations | Atomic `$inc` and `$expr` conditions prevent race conditions during concurrent link downloads. |
+| **Database Injection** | Strict Schema Validation | Request bodies are validated using Zod schemas before reaching controller logic. |
 
 ---
 
-## Contact
+## Production Deployment
 
-GitHub: [https://github.com/abhayvf07](https://github.com/abhayvf07)
+### 1. Backend (Render / Railway / VPS)
+- Set `NODE_ENV=production`.
+- Set `CLIENT_URL` to your production frontend domain (e.g., `https://vault.yourdomain.com`).
+- Ensure `JWT_SECRET` is generated using a cryptographically secure 256-bit random key.
+- Provide a production MongoDB Atlas replica set connection string.
+- Provide Cloudinary credentials if persistent cloud storage is preferred over local disk storage.
 
-If you liked this project, a star on GitHub would mean a lot to me — it keeps me motivated to keep building!
+### 2. Frontend (Vercel / Netlify / Cloudflare Pages)
+- Set `VITE_API_URL` to your production API URL (e.g., `https://api.vault.yourdomain.com/api`).
+- Run the production build command:
+  ```bash
+  npm run build
+  ```
+- Configure Single Page Application (SPA) rewrite rules to route all paths to `index.html`.
+
+---
+
+## Roadmap & Future Enhancements
+
+- [x] In-memory JWT access token & `httpOnly` refresh token rotation.
+- [x] Token reuse detection with 10-second concurrency grace window.
+- [x] Deep magic-byte inspection and SVG script sanitization.
+- [x] Download concurrency locking to prevent delete race conditions.
+- [x] MongoDB aggregation pipeline for folder file counts (eliminated N+1 queries).
+- [x] Flat folder organization with duplicate name prevention.
+- [x] File operations: move, duplicate/copy, rename, and delete.
+- [x] Atomic download counters for shared links.
+- [x] Role-Based Access Control (RBAC) with self-lockout safeguards.
+- [ ] Direct-to-S3 signed URL uploads to bypass server memory buffering on large files.
+- [ ] End-to-end client-side encryption (Web Crypto API) before transmission.
+- [ ] Automated background orphan-file reconciliation worker between disk and MongoDB.
+- [ ] Nested folder hierarchy (adjacency list pattern with `parentId`).
+- [ ] Real-time download notifications via WebSockets.
