@@ -38,11 +38,63 @@ const userSchema = new mongoose.Schema(
       enum: ["active", "suspended", "disabled"],
       default: "active",
     },
+    tokenVersion: {
+      type: Number,
+      default: 0,
+    },
+    storageUsed: {
+      type: Number,
+      default: 0,
+      min: 0,
+    },
+    storageVersion: {
+      type: Number,
+      default: 0,
+    },
+    storageInitialized: {
+      type: Boolean,
+      default: false,
+    },
+    storageReservations: {
+      type: [
+        {
+          _id: false,
+          id: { type: String, required: true },
+          bytes: { type: Number, required: true, min: 0 },
+          expiresAt: { type: Date, required: true },
+        },
+      ],
+      default: [],
+    },
+    committedOps: {
+      type: [
+        {
+          _id: false,
+          id: { type: String, required: true },
+          committedAt: { type: Date, required: true },
+        },
+      ],
+      default: [],
+    },
+    pendingStorageReleases: {
+      type: [
+        {
+          _id: false,
+          fileId: { type: String, required: true },
+          bytes: { type: Number, required: true, min: 0 },
+          createdAt: { type: Date, required: true },
+        },
+      ],
+      default: [],
+    },
   },
   {
     timestamps: true, // Adds createdAt and updatedAt automatically
   },
 );
+
+userSchema.index({ createdAt: -1 });
+userSchema.index({ role: 1, status: 1 });
 
 /**
  * Pre-save hook: Hash password before saving to database.

@@ -11,7 +11,6 @@ const fileSchema = new mongoose.Schema(
       type: mongoose.Schema.Types.ObjectId,
       ref: "User",
       required: true,
-      index: true,
     },
     fileName: {
       type: String,
@@ -48,11 +47,55 @@ const fileSchema = new mongoose.Schema(
       type: String,
       default: null,
     },
+    cloudinaryResourceType: {
+      type: String,
+      enum: ["image", "raw", "video", null],
+      default: null,
+    },
+    cloudinaryDeliveryType: {
+      type: String,
+      enum: ["upload", "private", "authenticated", null],
+      default: null,
+    },
+    cloudinaryFormat: {
+      type: String,
+      default: null,
+    },
     isDownloading: {
       type: Boolean,
       default: false,
     },
-    // V2.0: Encryption-at-rest fields (AES-256-GCM)
+    activeDownloads: {
+      type: Number,
+      default: 0,
+      min: 0,
+    },
+    lastDownloadStartedAt: {
+      type: Date,
+      default: null,
+    },
+    isDeleting: {
+      type: Boolean,
+      default: false,
+    },
+    deletionStage: {
+      type: String,
+      enum: ["claimed", "storage_deleted", null],
+      default: null,
+    },
+    deletingStartedAt: {
+      type: Date,
+      default: null,
+    },
+    storageCommitted: {
+      type: Boolean,
+      default: true,
+    },
+    reservationId: {
+      type: String,
+      default: null,
+    },
+    // Reserved fields for legacy schema compatibility (encryption-at-rest is not active)
     encryptionIV: {
       type: String,
       default: null,
@@ -67,12 +110,13 @@ const fileSchema = new mongoose.Schema(
   },
 );
 
-// Compound index for efficient queries: get user's files, optionally filtered by folder
-fileSchema.index({ userId: 1, folderId: 1 });
+// Compound index for user's all-files listing sorted by newest and analytics aggregation
+fileSchema.index({ userId: 1, createdAt: -1 });
+
+// Compound index for efficient folder-filtered file queries sorted by newest
+fileSchema.index({ userId: 1, folderId: 1, createdAt: -1 });
 
 // Standalone index on folderId — needed for the $lookup aggregation in getFolders.
-// The compound index above can't serve a $lookup that joins only on folderId
-// (MongoDB requires the prefix field to be in the query for compound index use).
 fileSchema.index({ folderId: 1 });
 
 module.exports = mongoose.model("File", fileSchema);

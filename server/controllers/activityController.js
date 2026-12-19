@@ -1,44 +1,60 @@
 const mongoose = require('mongoose');
 const ActivityLog = require('../models/ActivityLog');
 const File = require('../models/File');
-const { asyncHandler } = require('../middleware/errorHandler');
+const { asyncHandler, AppError } = require('../middleware/errorHandler');
+const { getConfig } = require('../config/env');
 
-/**
- * Activity Controller
- * Exposes ActivityLog data to the frontend.
- * Provides paginated activity history and storage analytics.
- */
+const VALID_ACTIONS = new Set([
+  'UPLOAD',
+  'DOWNLOAD',
+  'DELETE',
+  'RENAME',
+  'MOVE',
+  'COPY',
+  'SHARE',
+  'REVOKE_SHARE',
+  'LOGIN',
+  'REGISTER',
+  'CREATE_FOLDER',
+  'DELETE_FOLDER',
+  'SUSPEND_USER',
+  'ACTIVATE_USER',
+  'PROMOTE_ADMIN',
+  'DEMOTE_ADMIN',
+  'CHANGE_PASSWORD',
+]);
 
 // @desc    Get paginated activity logs for the authenticated user
 // @route   GET /api/activity?page=1&limit=20&action=UPLOAD
 // @access  Private
 const getActivityLogs = asyncHandler(async (req, res) => {
-  const page = Math.max(1, parseInt(req.query.page) || 1);
-  const limit = Math.min(50, Math.max(1, parseInt(req.query.limit) || 20));
+  const page = Math.max(1, parseInt(req.query.page, 10) || 1);
+  const limit = Math.min(50, Math.max(1, parseInt(req.query.limit, 10) || 20));
   const skip = (page - 1) * limit;
 
-  // Build query
   const query = { userId: req.user._id };
 
-  // Optional filter by action type
-  if (req.query.action) {
-    const validActions = [
-      'UPLOAD', 'DOWNLOAD', 'DELETE', 'RENAME', 'MOVE', 'COPY', 'SHARE',
-      'LOGIN', 'REGISTER', 'CREATE_FOLDER', 'DELETE_FOLDER'
-    ];
-    if (validActions.includes(req.query.action.toUpperCase())) {
-      query.action = req.query.action.toUpperCase();
+  if (req.query.action !== undefined && req.query.action !== '') {
+    if (typeof req.query.action !== 'string') {
+      throw new AppError('Invalid action filter', 400, 'INVALID_ACTION_FILTER');
     }
+    const normalizedAction = req.query.action.trim().toUpperCase();
+    if (!VALID_ACTIONS.has(normalizedAction)) {
+      throw new AppError('Unsupported activity action filter', 400, 'INVALID_ACTION_FILTER');
+    }
+    query.action = normalizedAction;
   }
 
-  const total = await ActivityLog.countDocuments(query);
-  const totalPages = Math.ceil(total / limit);
+  const [total, logs] = await Promise.all([
+    ActivityLog.countDocuments(query),
+    ActivityLog.find(query)
+      .sort({ createdAt: -1, _id: -1 })
+      .skip(skip)
+      .limit(limit)
+      .lean(),
+  ]);
 
-  const logs = await ActivityLog.find(query)
-    .sort({ createdAt: -1 })
-    .skip(skip)
-    .limit(limit)
-    .lean();
+  const totalPages = Math.ceil(total / limit);
 
   res.status(200).json({
     success: true,
@@ -62,17 +78,16 @@ const getActivityLogs = asyncHandler(async (req, res) => {
 // @access  Private
 const getAnalytics = asyncHandler(async (req, res) => {
   const userId = new mongoose.Types.ObjectId(req.user._id);
+  const config = getConfig();
 
-  // Run aggregations in parallel for performance
   const [
     storageStats,
     filesByType,
     recentActivity,
     uploadTrend,
   ] = await Promise.all([
-    // 1. Total storage used & file count
     File.aggregate([
-      { $match: { userId } },
+      { $match: { userId, isDeleting: { $ne: true } } },
       {
         $group: {
           _id: null,
@@ -82,9 +97,8 @@ const getAnalytics = asyncHandler(async (req, res) => {
       },
     ]),
 
-    // 2. File count by MIME type category
     File.aggregate([
-      { $match: { userId } },
+      { $match: { userId, isDeleting: { $ne: true } } },
       {
         $addFields: {
           category: {
@@ -121,13 +135,11 @@ const getAnalytics = asyncHandler(async (req, res) => {
       { $sort: { count: -1 } },
     ]),
 
-    // 3. Last 5 activities
     ActivityLog.find({ userId })
-      .sort({ createdAt: -1 })
+      .sort({ createdAt: -1, _id: -1 })
       .limit(5)
       .lean(),
 
-    // 4. Upload trend (last 7 days)
     ActivityLog.aggregate([
       {
         $match: {
@@ -156,6 +168,7 @@ const getAnalytics = asyncHandler(async (req, res) => {
       storage: {
         totalSize: stats.totalSize,
         totalFiles: stats.totalFiles,
+        quota: config.maxUserStorage,
       },
       filesByType,
       recentActivity,

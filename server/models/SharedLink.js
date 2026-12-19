@@ -21,8 +21,7 @@ const sharedLinkSchema = new mongoose.Schema(
     token: {
       type: String,
       required: true,
-      unique: true,
-      index: true, // Fast lookups for shared link access
+      unique: true, // Fast lookups for shared link access
     },
     expiryDate: {
       type: Date,
@@ -40,6 +39,14 @@ const sharedLinkSchema = new mongoose.Schema(
       type: Number,
       default: 0,
     },
+    isRevoked: {
+      type: Boolean,
+      default: false,
+    },
+    revokedAt: {
+      type: Date,
+      default: null,
+    },
     createdBy: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'User',
@@ -50,6 +57,9 @@ const sharedLinkSchema = new mongoose.Schema(
     timestamps: true,
   }
 );
+
+sharedLinkSchema.index({ fileId: 1 });
+sharedLinkSchema.index({ createdBy: 1, fileId: 1 });
 
 /**
  * Pre-save hook: Hash password if modified
@@ -90,6 +100,10 @@ sharedLinkSchema.methods.comparePassword = async function (candidatePassword) {
  * @returns {object} { valid: boolean, reason?: string }
  */
 sharedLinkSchema.methods.isValid = function () {
+  if (this.isRevoked) {
+    return { valid: false, reason: 'This shared link has been revoked' };
+  }
+
   // Check expiry
   if (this.expiryDate && new Date() > this.expiryDate) {
     return { valid: false, reason: 'Link has expired' };
@@ -107,13 +121,14 @@ sharedLinkSchema.methods.isValid = function () {
  * Static method: Atomically check validity and increment download count.
  * Prevents race conditions when multiple users download at the same exact time.
  * @param {mongoose.Types.ObjectId | string} linkId - The ID of the shared link
- * @returns {Promise<object|null>} The updated link document, or null if expired/limit reached
+ * @returns {Promise<object|null>} The updated link document, or null if expired/limit reached/revoked
  */
 sharedLinkSchema.statics.incrementDownloadIfValid = async function (linkId) {
   // 'this' refers to the SharedLink model in static methods
   return await this.findOneAndUpdate(
     {
       _id: linkId,
+      isRevoked: { $ne: true },
       $and: [
         // Condition 1: No limit OR current count is less than the limit
         {

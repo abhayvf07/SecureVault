@@ -5,39 +5,50 @@ const User = require('../models/User');
 /**
  * Bootstrap Admin Script
  *
- * Promotes an existing user to admin by email address.
- * Run after registering a normal account:
+ * Promotes an existing active user to admin by email address:
  *   node scripts/createAdmin.js user@example.com
- *
- * This is intentionally a CLI-only operation — no HTTP endpoint.
- * You need shell/server access to run it, which is exactly the right
- * security bar for "create the first admin."
  */
 const run = async () => {
+  const emailArg = process.argv[2];
+  if (!emailArg || !/^\S+@\S+\.\S+$/.test(emailArg.trim())) {
+    console.error('Usage: node scripts/createAdmin.js <valid-email@example.com>');
+    process.exit(1);
+  }
+
+  if (!process.env.MONGO_URI) {
+    console.error('Error: MONGO_URI environment variable is not set.');
+    process.exit(1);
+  }
+
+  let exitCode = 0;
+
   try {
     await mongoose.connect(process.env.MONGO_URI);
 
-    const email = process.argv[2];
-    if (!email) {
-      console.error('Usage: node scripts/createAdmin.js user@example.com');
-      process.exit(1);
-    }
+    const normalizedEmail = emailArg.trim().toLowerCase();
+    const existing = await User.findOne({ email: normalizedEmail }).select('_id email role status');
 
-    const user = await User.findOneAndUpdate(
-      { email: email.toLowerCase() },
-      { role: 'admin' },
-      { new: true }
-    );
-
-    if (!user) {
-      console.error('No user found with that email — register normally first.');
+    if (!existing) {
+      console.error(`No user found with email "${normalizedEmail}" — register normally first.`);
+      exitCode = 1;
+    } else if (existing.status !== 'active') {
+      console.error(`User "${normalizedEmail}" has status "${existing.status}" and cannot be promoted while inactive.`);
+      exitCode = 1;
+    } else if (existing.role === 'admin') {
+      console.log(`User ${existing.email} is already an admin.`);
     } else {
-      console.log(`✅ ${user.email} is now an admin (role: ${user.role}).`);
+      existing.role = 'admin';
+      await existing.save();
+      console.log(`User ${existing.email} is now an admin (role: ${existing.role}).`);
     }
   } catch (err) {
-    console.error('Error:', err.message);
+    console.error('Error promoting admin:', err.message);
+    exitCode = 1;
   } finally {
-    await mongoose.disconnect();
+    if (mongoose.connection.readyState !== 0) {
+      await mongoose.disconnect().catch(() => {});
+    }
+    process.exit(exitCode);
   }
 };
 

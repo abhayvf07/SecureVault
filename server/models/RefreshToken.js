@@ -28,7 +28,6 @@ const refreshTokenSchema = new mongoose.Schema(
       type: String,
       required: true,
       unique: true,
-      index: true,
     },
     family: {
       type: String,
@@ -38,6 +37,14 @@ const refreshTokenSchema = new mongoose.Schema(
     used: {
       type: Boolean,
       default: false,
+    },
+    revoked: {
+      type: Boolean,
+      default: false,
+    },
+    tokenVersion: {
+      type: Number,
+      default: 0,
     },
     expiresAt: {
       type: Date,

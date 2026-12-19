@@ -13,7 +13,6 @@ const activityLogSchema = new mongoose.Schema(
       type: mongoose.Schema.Types.ObjectId,
       ref: 'User',
       required: true,
-      index: true,
     },
     action: {
       type: String,
@@ -26,6 +25,7 @@ const activityLogSchema = new mongoose.Schema(
         'MOVE',
         'COPY',
         'SHARE',
+        'REVOKE_SHARE',
         'LOGIN',
         'REGISTER',
         'CREATE_FOLDER',
@@ -34,7 +34,6 @@ const activityLogSchema = new mongoose.Schema(
         'ACTIVATE_USER',
         'PROMOTE_ADMIN',
         'DEMOTE_ADMIN',
-        'ADMIN_DELETE_FILE',
         'CHANGE_PASSWORD',
       ],
     },
@@ -65,7 +64,8 @@ const activityLogSchema = new mongoose.Schema(
   }
 );
 
-// Index for querying recent activity by user
+// Indexes for querying recent activity and action-filtered timelines/trends
 activityLogSchema.index({ userId: 1, createdAt: -1 });
+activityLogSchema.index({ userId: 1, action: 1, createdAt: -1 });
 
 module.exports = mongoose.model('ActivityLog', activityLogSchema);

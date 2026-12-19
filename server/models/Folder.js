@@ -21,7 +21,6 @@ const folderSchema = new mongoose.Schema(
       type: mongoose.Schema.Types.ObjectId,
       ref: 'User',
       required: true,
-      index: true,
     },
   },
   {
@@ -31,5 +30,6 @@ const folderSchema = new mongoose.Schema(
 
 // Prevent duplicate folder names per user
 folderSchema.index({ userId: 1, name: 1 }, { unique: true });
+folderSchema.index({ userId: 1, createdAt: -1 });
 
 module.exports = mongoose.model('Folder', folderSchema);

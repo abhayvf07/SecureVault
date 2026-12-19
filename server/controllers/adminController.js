@@ -1,26 +1,36 @@
 const User = require('../models/User');
 const File = require('../models/File');
+const RefreshToken = require('../models/RefreshToken');
 const { logUserActivity } = require('../services/activityService');
 const { AppError, asyncHandler } = require('../middleware/errorHandler');
 const { escapeRegex } = require('../utils/escapeRegex');
 
-/**
- * Admin Controller
- * Handles user management and platform-wide admin actions.
- * All endpoints require admin role (enforced via requireAdmin middleware).
- *
- * Design notes:
- * - Self-targeting is blocked on status/role changes to prevent lockout.
- * - The last admin can't be demoted by anyone.
- * - Every action is audit-logged with the admin as actor.
- * - Admin has ZERO visibility into user files — no list, no view, no delete.
- */
+// Serialize in-process admin role/status mutations so concurrent demote/suspend
+// requests cannot race past last-active-admin protection. Also paired with a
+// post-update invariant check & rollback as a multi-process safety net.
+let adminMutationTail = Promise.resolve();
+const withAdminMutationLock = (fn) => {
+  const run = adminMutationTail.then(fn, fn);
+  adminMutationTail = run.catch(() => {});
+  return run;
+};
 
 // @desc    Get all users (paginated, searchable)
 // @route   GET /api/admin/users
 // @access  Admin
 const getAllUsers = asyncHandler(async (req, res) => {
-  const { search = '', page = 1, limit = 20 } = req.query;
+  const rawSearch = req.query.search;
+  if (rawSearch !== undefined && typeof rawSearch !== 'string') {
+    throw new AppError('Invalid search parameter', 400, 'INVALID_SEARCH');
+  }
+  const search = typeof rawSearch === 'string' ? rawSearch.trim() : '';
+  if (search.length > 100) {
+    throw new AppError('Search query cannot exceed 100 characters', 400, 'INVALID_SEARCH');
+  }
+
+  const page = Math.max(1, parseInt(req.query.page, 10) || 1);
+  const limit = Math.min(50, Math.max(1, parseInt(req.query.limit, 10) || 20));
+  const skip = (page - 1) * limit;
 
   const query = search
     ? {
@@ -31,20 +41,20 @@ const getAllUsers = asyncHandler(async (req, res) => {
       }
     : {};
 
-  const users = await User.find(query)
-    .select('-password')
-    .sort({ createdAt: -1 })
-    .skip((page - 1) * limit)
-    .limit(Number(limit))
-    .lean();
+  const [users, total] = await Promise.all([
+    User.find(query)
+      .select('_id name email role status createdAt updatedAt')
+      .sort({ createdAt: -1, _id: -1 })
+      .skip(skip)
+      .limit(limit)
+      .lean(),
+    User.countDocuments(query),
+  ]);
 
-  const total = await User.countDocuments(query);
-
-  // Enrich each user with their file count and storage used
   if (users.length > 0) {
     const userIds = users.map((u) => u._id);
     const fileStats = await File.aggregate([
-      { $match: { userId: { $in: userIds } } },
+      { $match: { userId: { $in: userIds }, isDeleting: { $ne: true } } },
       {
         $group: {
           _id: '$userId',
@@ -63,12 +73,13 @@ const getAllUsers = asyncHandler(async (req, res) => {
       user.storageUsed = stats?.storageUsed || 0;
     });
   }
+
   res.status(200).json({
     success: true,
     data: {
       users,
       total,
-      page: Number(page),
+      page,
       pages: Math.ceil(total / limit),
     },
   });
@@ -80,18 +91,61 @@ const getAllUsers = asyncHandler(async (req, res) => {
 const updateUserStatus = asyncHandler(async (req, res) => {
   const { status } = req.body;
 
-  // Block self-targeting — admin can't suspend themselves
   if (req.params.id === req.user._id.toString()) {
-    throw new AppError("You can't change your own account status", 400);
+    throw new AppError("You can't change your own account status", 400, 'SELF_TARGET_BLOCKED');
   }
 
-  const user = await User.findByIdAndUpdate(
-    req.params.id,
-    { status },
-    { new: true }
-  ).select('-password');
+  const user = await withAdminMutationLock(async () => {
+    const target = await User.findById(req.params.id).select('_id role status email');
+    if (!target) {
+      throw new AppError('User not found', 404, 'USER_NOT_FOUND');
+    }
 
-  if (!user) throw new AppError('User not found', 404);
+    const removesActiveAdmin = status !== 'active' && target.role === 'admin' && target.status === 'active';
+    if (removesActiveAdmin) {
+      const otherActiveAdmins = await User.countDocuments({
+        role: 'admin',
+        status: 'active',
+        _id: { $ne: target._id },
+      });
+      if (otherActiveAdmins === 0) {
+        throw new AppError('Cannot suspend or disable the last active admin', 400, 'LAST_ADMIN_PROTECTION');
+      }
+    }
+
+    const updateOps = { $set: { status } };
+    if (status !== 'active') {
+      updateOps.$inc = { tokenVersion: 1 };
+    }
+
+    const updated = await User.findOneAndUpdate(
+      { _id: target._id, role: target.role, status: target.status },
+      updateOps,
+      { new: true }
+    ).select('_id name email role status createdAt updatedAt');
+
+    if (!updated) {
+      throw new AppError('Concurrent user state modification detected. Please retry.', 409, 'ADMIN_CONFLICT');
+    }
+
+    // Post-update invariant check across processes
+    if (removesActiveAdmin) {
+      const remainingActiveAdmins = await User.countDocuments({ role: 'admin', status: 'active' });
+      if (remainingActiveAdmins === 0) {
+        await User.updateOne({ _id: target._id }, { $set: { status: target.status } });
+        throw new AppError('Cannot suspend or disable the last active admin', 400, 'LAST_ADMIN_PROTECTION');
+      }
+    }
+
+    return updated;
+  });
+
+  if (status !== 'active') {
+    await RefreshToken.updateMany(
+      { userId: user._id },
+      { $set: { revoked: true, used: true } }
+    );
+  }
 
   await logUserActivity({
     userId: req.user._id,
@@ -116,27 +170,48 @@ const updateUserStatus = asyncHandler(async (req, res) => {
 const updateUserRole = asyncHandler(async (req, res) => {
   const { role } = req.body;
 
-  // Block self-targeting — admin can't change their own role
   if (req.params.id === req.user._id.toString()) {
-    throw new AppError("You can't change your own role", 400);
+    throw new AppError("You can't change your own role", 400, 'SELF_TARGET_BLOCKED');
   }
 
-  // Don't allow demoting the last remaining admin
-  if (role === 'user') {
-    const adminCount = await User.countDocuments({ role: 'admin' });
-    const target = await User.findById(req.params.id);
-    if (target?.role === 'admin' && adminCount <= 1) {
-      throw new AppError('Cannot demote the last remaining admin', 400);
+  const user = await withAdminMutationLock(async () => {
+    const target = await User.findById(req.params.id).select('_id role status email');
+    if (!target) {
+      throw new AppError('User not found', 404, 'USER_NOT_FOUND');
     }
-  }
 
-  const user = await User.findByIdAndUpdate(
-    req.params.id,
-    { role },
-    { new: true }
-  ).select('-password');
+    const removesActiveAdmin = role === 'user' && target.role === 'admin' && target.status === 'active';
+    if (role === 'user' && target.role === 'admin') {
+      const otherActiveAdmins = await User.countDocuments({
+        role: 'admin',
+        status: 'active',
+        _id: { $ne: target._id },
+      });
+      if (otherActiveAdmins === 0) {
+        throw new AppError('Cannot demote the last active admin', 400, 'LAST_ADMIN_PROTECTION');
+      }
+    }
 
-  if (!user) throw new AppError('User not found', 404);
+    const updated = await User.findOneAndUpdate(
+      { _id: target._id, role: target.role, status: target.status },
+      { $set: { role } },
+      { new: true }
+    ).select('_id name email role status createdAt updatedAt');
+
+    if (!updated) {
+      throw new AppError('Concurrent user role modification detected. Please retry.', 409, 'ADMIN_CONFLICT');
+    }
+
+    if (removesActiveAdmin) {
+      const remainingActiveAdmins = await User.countDocuments({ role: 'admin', status: 'active' });
+      if (remainingActiveAdmins === 0) {
+        await User.updateOne({ _id: target._id }, { $set: { role: target.role } });
+        throw new AppError('Cannot demote the last active admin', 400, 'LAST_ADMIN_PROTECTION');
+      }
+    }
+
+    return updated;
+  });
 
   await logUserActivity({
     userId: req.user._id,
@@ -160,8 +235,11 @@ const updateUserRole = asyncHandler(async (req, res) => {
 const getAdminStats = asyncHandler(async (req, res) => {
   const [totalUsers, totalFiles, totalStorage, statusCounts, roleCounts] = await Promise.all([
     User.countDocuments(),
-    File.countDocuments(),
-    File.aggregate([{ $group: { _id: null, total: { $sum: '$size' } } }]),
+    File.countDocuments({ isDeleting: { $ne: true } }),
+    File.aggregate([
+      { $match: { isDeleting: { $ne: true } } },
+      { $group: { _id: null, total: { $sum: '$size' } } },
+    ]),
     User.aggregate([{ $group: { _id: '$status', count: { $sum: 1 } } }]),
     User.aggregate([{ $group: { _id: '$role', count: { $sum: 1 } } }]),
   ]);
@@ -190,6 +268,3 @@ module.exports = {
   updateUserRole,
   getAdminStats,
 };
-
-
-

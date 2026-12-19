@@ -1,11 +1,12 @@
 const express = require('express');
+const mongoose = require('mongoose');
 const helmet = require('helmet');
 const cors = require('cors');
 const rateLimit = require('express-rate-limit');
 const cookieParser = require('cookie-parser');
-const { errorHandler } = require('./middleware/errorHandler');
+const { errorHandler, AppError } = require('./middleware/errorHandler');
+const { getConfig } = require('./config/env');
 
-// Import routes
 const authRoutes = require('./routes/authRoutes');
 const fileRoutes = require('./routes/fileRoutes');
 const folderRoutes = require('./routes/folderRoutes');
@@ -13,86 +14,131 @@ const shareRoutes = require('./routes/shareRoutes');
 const activityRoutes = require('./routes/activityRoutes');
 const adminRoutes = require('./routes/adminRoutes');
 
-const app = express();
+const createApp = () => {
+  const config = getConfig();
+  const app = express();
 
-// Trust reverse proxies (like Render, Vercel) so we get the real user IPs
-app.set('trust proxy', 1);
+  app.set('trust proxy', config.trustProxy);
 
-// Let the frontend talk to us and send secure cookies
-app.use(cors({
-  origin: process.env.CLIENT_URL || 'http://localhost:5173',
-  credentials: true, 
-}));
+  app.use(
+    cors({
+      origin: (origin, callback) => {
+        // Allow requests without Origin (e.g., curl, server-to-server, same-origin)
+        if (!origin) return callback(null, true);
+        let normalizedOrigin;
+        try {
+          normalizedOrigin = new URL(origin).origin;
+        } catch {
+          return callback(new AppError('Not allowed by CORS', 403, 'CORS_DENIED'));
+        }
+        if (config.allowedOrigins.includes(normalizedOrigin)) {
+          return callback(null, true);
+        }
+        return callback(new AppError('Not allowed by CORS', 403, 'CORS_DENIED'));
+      },
+      credentials: true,
+    })
+  );
 
-// Add basic security headers
-app.use(helmet({
-  crossOriginResourcePolicy: { policy: 'cross-origin' },
-}));
+  app.use(
+    helmet({
+      crossOriginResourcePolicy: { policy: 'cross-origin' },
+    })
+  );
 
-// General API spam protection (100 requests per 15 mins)
-const apiLimiter = rateLimit({
-  windowMs: 15 * 60 * 1000,
-  max: 100,
-  keyGenerator: (req) => req.ip,
-  standardHeaders: true,
-  legacyHeaders: false,
-  message: { success: false, message: 'Too many requests. Please try again later.' },
-});
-app.use('/api/', apiLimiter);
+  const shouldSkipRateLimit = (req) => config.isTest && req.headers['x-test-rate-limit'] !== '1';
 
-// Strict limit for logins and signups to stop brute-force hacking
-const authLimiter = rateLimit({
-  windowMs: 15 * 60 * 1000,
-  max: 5,
-  keyGenerator: (req) => req.ip,
-  standardHeaders: true,
-  legacyHeaders: false,
-  message: { success: false, message: 'Too many login attempts. Please try again after 15 minutes.' },
-});
-app.use('/api/auth/login', authLimiter);
-app.use('/api/auth/register', authLimiter);
+  const makeLimiter = ({ windowMs, max, message }) =>
+    rateLimit({
+      windowMs,
+      max,
+      keyGenerator: (req) => req.ip,
+      standardHeaders: true,
+      legacyHeaders: false,
+      skip: shouldSkipRateLimit,
+      message: { success: false, message, code: 'RATE_LIMITED' },
+    });
 
-// Stop users from spamming file uploads and eating up our server disk
-const uploadLimiter = rateLimit({
-  windowMs: 60 * 1000, // 1 minute
-  max: 10,
-  keyGenerator: (req) => req.ip,
-  standardHeaders: true,
-  legacyHeaders: false,
-  message: { success: false, message: 'Too many uploads. Please wait a moment before uploading again.' },
-});
-app.use('/api/files/upload', uploadLimiter);
-
-// Parse incoming data
-app.use(express.json({ limit: '10mb' })); 
-app.use(express.urlencoded({ extended: true }));
-app.use(cookieParser()); // Read secure cookies
-
-// Hook up all our routes
-app.use('/api/auth', authRoutes);
-app.use('/api/files', fileRoutes);
-app.use('/api/folders', folderRoutes);
-app.use('/api/share', shareRoutes);
-app.use('/api/activity', activityRoutes);
-app.use('/api/admin', adminRoutes);
-
-// Quick check to see if the server is alive
-app.get('/api/health', (req, res) => {
-  res.status(200).json({
-    success: true,
-    message: 'SecureVault API is running',
-    data: {
-      maxFileSize: parseInt(process.env.MAX_FILE_SIZE) || 5 * 1024 * 1024,
-    },
+  // Note: express-rate-limit uses an in-memory store per process.
+  // Multi-instance deployments behind a load balancer require sticky sessions
+  // or a shared rate-limit store if strict global limits are required.
+  const apiLimiter = makeLimiter({
+    windowMs: 15 * 60 * 1000,
+    max: 200,
+    message: 'Too many requests. Please try again later.',
   });
-});
 
-// Handle unknown URLs smoothly
-app.use((req, res) => {
-  res.status(404).json({ success: false, message: `Route ${req.originalUrl} not found` });
-});
+  const authLimiter = makeLimiter({
+    windowMs: 15 * 60 * 1000,
+    max: 10,
+    message: 'Too many authentication attempts. Please try again after 15 minutes.',
+  });
 
-// Catch all server errors so the app doesn't crash
-app.use(errorHandler);
+  const refreshLimiter = makeLimiter({
+    windowMs: 15 * 60 * 1000,
+    max: 60,
+    message: 'Too many token refresh requests. Please try again later.',
+  });
 
-module.exports = app;
+  const sharePasswordLimiter = makeLimiter({
+    windowMs: 15 * 60 * 1000,
+    max: 15,
+    message: 'Too many download attempts for this shared link. Please try again later.',
+  });
+
+  const uploadLimiter = makeLimiter({
+    windowMs: 60 * 1000,
+    max: 15,
+    message: 'Too many upload or copy requests. Please wait a moment before trying again.',
+  });
+
+  app.use('/api/', apiLimiter);
+  app.use('/api/auth/login', authLimiter);
+  app.use('/api/auth/register', authLimiter);
+  app.use('/api/auth/refresh', refreshLimiter);
+  app.use('/api/share/:token/download', sharePasswordLimiter);
+  app.use('/api/files/upload', uploadLimiter);
+  app.use('/api/files/:id/copy', uploadLimiter);
+
+  app.use(express.json({ limit: '1mb' }));
+  app.use(express.urlencoded({ extended: true, limit: '1mb' }));
+  app.use(cookieParser());
+
+  app.use('/api/auth', authRoutes);
+  app.use('/api/files', fileRoutes);
+  app.use('/api/folders', folderRoutes);
+  app.use('/api/share', shareRoutes);
+  app.use('/api/activity', activityRoutes);
+  app.use('/api/admin', adminRoutes);
+
+  app.get('/api/health', (req, res) => {
+    const dbReady = mongoose.connection.readyState === 1;
+    const statusCode = dbReady ? 200 : 503;
+
+    res.status(statusCode).json({
+      success: dbReady,
+      message: dbReady ? 'SecureVault API is running' : 'Database connection is unavailable',
+      data: {
+        status: dbReady ? 'ready' : 'degraded',
+        database: dbReady ? 'connected' : 'disconnected',
+        maxFileSize: config.maxFileSize,
+        maxUserStorage: config.maxUserStorage,
+      },
+    });
+  });
+
+  app.use((req, res) => {
+    res.status(404).json({
+      success: false,
+      message: `Route ${req.originalUrl} not found`,
+      code: 'NOT_FOUND',
+    });
+  });
+
+  app.use(errorHandler);
+
+  return app;
+};
+
+module.exports = createApp();
+module.exports.createApp = createApp;

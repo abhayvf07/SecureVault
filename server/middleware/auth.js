@@ -1,24 +1,21 @@
 const jwt = require('jsonwebtoken');
 const User = require('../models/User');
+const { getConfig } = require('../config/env');
 
 /**
  * Authentication Middleware
  *
- * Strategy: Authorization header for access tokens + httpOnly cookie for refresh tokens
- *
- * Access tokens are expected in the Authorization header as: Bearer <token>
- * Refresh tokens are handled separately via a secure httpOnly cookie on the client.
- * This allows the frontend to keep the short-lived access token in memory while
- * the refresh token remains inaccessible to JavaScript.
+ * Verifies Bearer JWT access tokens, validates user existence,
+ * checks account status (active vs suspended/disabled), and verifies
+ * tokenVersion so password changes and suspensions invalidate active tokens.
  */
 const protect = async (req, res, next) => {
   try {
     let token;
 
-    // Extract token from Authorization header
     if (
       req.headers.authorization &&
-      req.headers.authorization.startsWith('Bearer')
+      req.headers.authorization.startsWith('Bearer ')
     ) {
       token = req.headers.authorization.split(' ')[1];
     }
@@ -27,67 +24,76 @@ const protect = async (req, res, next) => {
       return res.status(401).json({
         success: false,
         message: 'Not authorized — no token provided',
+        code: 'NO_TOKEN',
       });
     }
 
-    // Verify token
-    const decoded = jwt.verify(token, process.env.JWT_SECRET);
+    const config = getConfig();
+    const decoded = jwt.verify(token, config.jwtSecret);
 
-    // Attach user to request (exclude password from the returned document)
     const user = await User.findById(decoded.id).select('-password');
 
     if (!user) {
       return res.status(401).json({
         success: false,
         message: 'Not authorized — user no longer exists',
+        code: 'USER_NOT_FOUND',
       });
     }
 
-    // ✅ FIX: Check if the user's account is suspended or disabled
-    // Assuming your User model uses a 'status' string (e.g., 'active', 'suspended', 'disabled')
-    // Alternatively, if using a boolean, this could be: if (!user.isActive) { ... }
     if (user.status === 'suspended' || user.status === 'disabled') {
       return res.status(403).json({
         success: false,
-        message: 'Not authorized — account is suspended or disabled',
+        message: `Not authorized — account is ${user.status}`,
+        code: user.status === 'disabled' ? 'ACCOUNT_DISABLED' : 'ACCOUNT_SUSPENDED',
+      });
+    }
+
+    const currentVersion = user.tokenVersion ?? 0;
+    const tokenVersion = decoded.tokenVersion ?? 0;
+    if (tokenVersion !== currentVersion) {
+      return res.status(401).json({
+        success: false,
+        message: 'Not authorized — session has been revoked',
+        code: 'SESSION_REVOKED',
       });
     }
 
     req.user = user;
     next();
   } catch (error) {
-    // Handle specific JWT errors
     if (error.name === 'JsonWebTokenError') {
       return res.status(401).json({
         success: false,
         message: 'Not authorized — invalid token',
+        code: 'INVALID_TOKEN',
       });
     }
     if (error.name === 'TokenExpiredError') {
       return res.status(401).json({
         success: false,
         message: 'Not authorized — token expired',
+        code: 'TOKEN_EXPIRED',
       });
     }
 
     return res.status(401).json({
       success: false,
       message: 'Not authorized',
+      code: 'AUTH_FAILED',
     });
   }
 };
 
 /**
  * Admin Authorization Middleware
- *
- * Must be chained AFTER protect (which populates req.user).
- * Returns 403 if the authenticated user is not an admin.
  */
 const requireAdmin = (req, res, next) => {
-  if (req.user.role !== 'admin') {
+  if (!req.user || req.user.role !== 'admin') {
     return res.status(403).json({
       success: false,
       message: 'Admin access required',
+      code: 'ADMIN_REQUIRED',
     });
   }
   next();
