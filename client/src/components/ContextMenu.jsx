@@ -1,44 +1,45 @@
-import { useState, useEffect, useRef, useCallback } from 'react';
+import { useState, useEffect, useLayoutEffect, useRef, useCallback } from 'react';
 import { ChevronRight } from 'lucide-react';
 
 /**
  * ContextMenu
- * A Drive-style floating context menu with click-based sub-menu support.
- * Repositions automatically if near viewport edges.
- *
- * BUG FIX: Both the main menu and submenu share a single container ref
- * so that clicking submenu items isn't treated as an "outside click".
+ * Accessible floating context menu with click/keyboard submenu support
+ * and viewport boundary clamping.
  */
 const ContextMenu = ({ position, items, onClose }) => {
   const containerRef = useRef(null);
   const menuRef = useRef(null);
-  const [adjustedPosition, setAdjustedPosition] = useState(position);
   const [activeSubmenu, setActiveSubmenu] = useState(null);
   const [submenuPosition, setSubmenuPosition] = useState({ x: 0, y: 0 });
 
-  // Adjust position to keep menu within viewport
-  useEffect(() => {
-    if (menuRef.current) {
-      const rect = menuRef.current.getBoundingClientRect();
-      const vw = window.innerWidth;
-      const vh = window.innerHeight;
+  useLayoutEffect(() => {
+    const node = menuRef.current;
+    if (!node) return;
+    const rect = node.getBoundingClientRect();
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
 
-      let x = position.x;
-      let y = position.y;
+    let x = position.x;
+    let y = position.y;
 
-      if (x + rect.width > vw - 8) x = vw - rect.width - 8;
-      if (y + rect.height > vh - 8) y = vh - rect.height - 8;
-      x = Math.max(8, x);
-      y = Math.max(8, y);
+    if (x + rect.width > vw - 10) x = vw - rect.width - 10;
+    if (y + rect.height > vh - 10) y = vh - rect.height - 10;
+    x = Math.max(10, x);
+    y = Math.max(10, y);
 
-      setAdjustedPosition({ x, y });
-    }
+    node.style.left = `${x}px`;
+    node.style.top = `${y}px`;
   }, [position]);
 
-  // Close on click outside (checks the entire container including submenus) or Escape
+  useEffect(() => {
+    const firstBtn = menuRef.current?.querySelector('button:not([disabled])');
+    if (firstBtn && typeof firstBtn.focus === 'function') {
+      firstBtn.focus();
+    }
+  }, []);
+
   useEffect(() => {
     const handleClickOutside = (e) => {
-      // Check if click is inside the container (which holds both menu + submenu)
       if (containerRef.current && !containerRef.current.contains(e.target)) {
         onClose();
       }
@@ -65,37 +66,40 @@ const ContextMenu = ({ position, items, onClose }) => {
     };
   }, [onClose, activeSubmenu]);
 
-  // Toggle submenu on click
-  const handleSubmenuClick = useCallback((index, e) => {
-    e.stopPropagation();
-    if (activeSubmenu === index) {
-      setActiveSubmenu(null);
-      return;
-    }
-    const itemRect = e.currentTarget.getBoundingClientRect();
-    setSubmenuPosition({
-      x: itemRect.right + 2,
-      y: itemRect.top,
-    });
-    setActiveSubmenu(index);
-  }, [activeSubmenu]);
+  const handleSubmenuClick = useCallback(
+    (index, e) => {
+      e.stopPropagation();
+      if (activeSubmenu === index) {
+        setActiveSubmenu(null);
+        return;
+      }
+      const itemRect = e.currentTarget.getBoundingClientRect();
+      setSubmenuPosition({
+        x: itemRect.right + 4,
+        y: itemRect.top,
+      });
+      setActiveSubmenu(index);
+    },
+    [activeSubmenu]
+  );
 
   return (
-    // Wrapper div that contains BOTH the main menu AND any open submenu.
-    // This ensures clicking a submenu item is NOT treated as an outside click.
     <div ref={containerRef}>
       <div
         ref={menuRef}
-        className="fixed z-[100] min-w-[200px] py-1.5 glass-card shadow-2xl shadow-black/40 animate-scale-in"
+        role="menu"
+        aria-label="File actions"
+        className="fixed z-[100] min-w-[210px] py-1.5 rounded-xl border border-border bg-surface text-ink animate-scale-in"
         style={{
-          left: adjustedPosition.x,
-          top: adjustedPosition.y,
+          left: position.x,
+          top: position.y,
           transformOrigin: 'top left',
+          boxShadow: 'var(--shadow-lg)',
         }}
       >
         {items.map((item, index) => {
           if (item.divider) {
-            return <div key={index} className="border-t border-dark-700/50 my-1" />;
+            return <div key={`div-${index}`} role="separator" className="border-t border-border my-1.5" />;
           }
 
           const hasSubmenu = item.submenu && item.submenu.length > 0;
@@ -103,17 +107,19 @@ const ContextMenu = ({ position, items, onClose }) => {
           const Icon = item.icon;
 
           return (
-            <div key={index} className="relative">
+            <div key={item.label || index} className="relative px-1.5">
               <button
-                className={`w-full flex items-center gap-3 px-3 py-2 text-sm transition-all duration-150
-                  ${item.danger
-                    ? 'text-red-400 hover:bg-red-500/10'
+                type="button"
+                role="menuitem"
+                aria-haspopup={hasSubmenu ? 'menu' : undefined}
+                aria-expanded={hasSubmenu ? isSubmenuOpen : undefined}
+                className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-sm transition-colors duration-150 ${
+                  item.danger
+                    ? 'text-status-danger hover:bg-red-500/10 focus-visible:bg-red-500/10'
                     : isSubmenuOpen
-                      ? 'bg-dark-700/60 text-dark-100'
-                      : 'text-dark-200 hover:bg-dark-700/60 hover:text-dark-100'
-                  }
-                  ${item.disabled ? 'opacity-40 cursor-not-allowed' : 'cursor-pointer'}
-                `}
+                      ? 'bg-surface-hover text-ink'
+                      : 'text-ink-secondary hover:bg-surface-hover hover:text-ink focus-visible:bg-surface-hover focus-visible:text-ink'
+                } ${item.disabled ? 'opacity-45 cursor-not-allowed' : 'cursor-pointer'}`}
                 onClick={(e) => {
                   if (item.disabled) return;
                   if (hasSubmenu) {
@@ -125,12 +131,15 @@ const ContextMenu = ({ position, items, onClose }) => {
                 }}
                 disabled={item.disabled}
               >
-                {Icon && <Icon className="w-4 h-4 shrink-0" />}
-                <span className="flex-1 text-left">{item.label}</span>
+                {Icon && <Icon className="w-4 h-4 shrink-0" aria-hidden="true" />}
+                <span className="flex-1 text-left font-medium">{item.label}</span>
                 {hasSubmenu && (
-                  <ChevronRight className={`w-3.5 h-3.5 text-dark-500 transition-transform duration-150 ${
-                    isSubmenuOpen ? 'rotate-90 text-primary-400' : ''
-                  }`} />
+                  <ChevronRight
+                    className={`w-3.5 h-3.5 text-ink-muted transition-transform duration-150 ${
+                      isSubmenuOpen ? 'rotate-90 text-accent' : ''
+                    }`}
+                    aria-hidden="true"
+                  />
                 )}
               </button>
             </div>
@@ -138,7 +147,6 @@ const ContextMenu = ({ position, items, onClose }) => {
         })}
       </div>
 
-      {/* Submenu — rendered inside the same containerRef so clicks aren't "outside" */}
       {activeSubmenu !== null && items[activeSubmenu]?.submenu && (
         <SubmenuPanel
           items={items[activeSubmenu].submenu}
@@ -150,69 +158,70 @@ const ContextMenu = ({ position, items, onClose }) => {
   );
 };
 
-/**
- * SubmenuPanel — secondary floating menu for Move to.../Copy to... folder lists
- */
 const SubmenuPanel = ({ items, position, onClose }) => {
   const ref = useRef(null);
-  const [adjusted, setAdjusted] = useState(position);
 
-  useEffect(() => {
-    if (ref.current) {
-      const rect = ref.current.getBoundingClientRect();
-      const vw = window.innerWidth;
-      const vh = window.innerHeight;
+  useLayoutEffect(() => {
+    const node = ref.current;
+    if (!node) return;
+    const rect = node.getBoundingClientRect();
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
 
-      let x = position.x;
-      let y = position.y;
+    let x = position.x;
+    let y = position.y;
 
-      // Flip left if would overflow right
-      if (x + rect.width > vw - 8) {
-        x = position.x - rect.width - 210;
-        x = Math.max(8, x);
-      }
-      if (y + rect.height > vh - 8) {
-        y = vh - rect.height - 8;
-      }
-      y = Math.max(8, y);
-
-      setAdjusted({ x, y });
+    if (x + rect.width > vw - 10) {
+      x = Math.max(10, position.x - rect.width - 216);
     }
+    if (y + rect.height > vh - 10) {
+      y = vh - rect.height - 10;
+    }
+    y = Math.max(10, y);
+
+    node.style.left = `${x}px`;
+    node.style.top = `${y}px`;
   }, [position]);
 
   return (
     <div
       ref={ref}
-      className="fixed z-[101] min-w-[180px] max-h-[280px] overflow-y-auto py-1.5 glass-card shadow-2xl shadow-black/40 animate-fade-in"
-      style={{ left: adjusted.x, top: adjusted.y }}
+      role="menu"
+      aria-label="Destination folder"
+      className="fixed z-[101] min-w-[200px] max-w-[260px] max-h-[280px] overflow-y-auto py-1.5 rounded-xl border border-border bg-surface text-ink animate-fade-in"
+      style={{ left: position.x, top: position.y, boxShadow: 'var(--shadow-lg)' }}
     >
       {items.map((item, index) => {
         if (item.divider) {
-          return <div key={index} className="border-t border-dark-700/50 my-1" />;
+          return <div key={`subdiv-${index}`} role="separator" className="border-t border-border my-1.5" />;
         }
 
         const Icon = item.icon;
 
         return (
-          <button
-            key={index}
-            className={`w-full flex items-center gap-3 px-3 py-2 text-sm transition-all duration-150 cursor-pointer
-              ${item.active
-                ? 'text-primary-400 bg-primary-500/10'
-                : 'text-dark-200 hover:bg-dark-700/60 hover:text-dark-100'
-              }
-            `}
-            onClick={() => {
-              item.onClick?.();
-              onClose();
-            }}
-          >
-            {Icon && <Icon className="w-4 h-4 shrink-0" />}
-            <span className="flex-1 text-left truncate">{item.label}</span>
-            {item.active && (
-              <span className="text-xs text-primary-500">Current</span>
-            )}
-          </button>
+          <div key={item.label || index} className="px-1.5">
+            <button
+              type="button"
+              role="menuitem"
+              className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-sm transition-colors duration-150 cursor-pointer ${
+                item.active
+                  ? 'text-accent bg-accent-soft font-medium'
+                  : 'text-ink-secondary hover:bg-surface-hover hover:text-ink'
+              }`}
+              onClick={() => {
+                item.onClick?.();
+                onClose();
+              }}
+            >
+              {Icon && <Icon className="w-4 h-4 shrink-0" aria-hidden="true" />}
+              <span className="flex-1 text-left truncate" title={item.label}>
+                {item.label}
+              </span>
+              {item.active && (
+                <span className="text-[11px] font-medium text-accent shrink-0">Current</span>
+              )}
+            </button>
+          </div>
         );
       })}
     </div>

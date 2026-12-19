@@ -1,52 +1,57 @@
-import { createContext, useState, useEffect } from 'react';
+import { createContext, useState, useEffect, useRef, useCallback } from 'react';
 import toast from 'react-hot-toast';
 import { authAPI, setApiToken, setTokenUpdater } from '../services/api';
 
 /**
  * Auth Context
  * Manages authentication state across the app.
- * 
- * Security improvements:
- * - Access token stored in memory (React state) only — protects from XSS localStorage exposure
- * - Refresh token stored in httpOnly cookie — safe from JavaScript access
- * - On page reload, axios interceptor silently re-fetches access token using refresh token
- * - Auto-logout when refresh fails
- * - Loading state prevents flash of login page
+ * - Access token stored in React memory only (never localStorage/sessionStorage)
+ * - Refresh token stored in httpOnly cookie
+ * - Session version ref prevents logout/login from racing with in-flight restoration
  */
 
 const AuthContext = createContext(null);
 
 export const AuthProvider = ({ children }) => {
   const [user, setUser] = useState(null);
-  const [token, setToken] = useState(null); // Stored in memory only, never in localStorage
+  const [token, setToken] = useState(null);
   const [loading, setLoading] = useState(true);
+  const sessionGenerationRef = useRef(0);
 
-  // On mount: verify if we have a valid session (via refresh token cookie)
-  // The axios interceptor will handle silent token refresh
   useEffect(() => {
+    let cancelled = false;
+    const generation = sessionGenerationRef.current;
+
     const verifySession = async () => {
       try {
-        // Refresh the access token first using the httpOnly refresh cookie.
         const refreshRes = await authAPI.refresh();
-        const refreshToken = refreshRes.data.data.token;
+        if (cancelled || sessionGenerationRef.current !== generation) return;
 
-        // Update the in-memory token store and React state before fetching user profile.
-        setToken(refreshToken);
-        setApiToken(refreshToken);
+        const refreshedToken = refreshRes.data.data.token;
+        setToken(refreshedToken);
+        setApiToken(refreshedToken);
 
         const meRes = await authAPI.getMe();
+        if (cancelled || sessionGenerationRef.current !== generation) return;
+
         setUser(meRes.data.data.user);
       } catch {
-        // No valid session — user needs to login
+        if (cancelled || sessionGenerationRef.current !== generation) return;
         setUser(null);
         setToken(null);
         setApiToken(null);
       } finally {
-        setLoading(false);
+        if (!cancelled) {
+          setLoading(false);
+        }
       }
     };
 
     verifySession();
+
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   useEffect(() => {
@@ -54,9 +59,9 @@ export const AuthProvider = ({ children }) => {
     return () => setTokenUpdater(null);
   }, []);
 
-  // Auto-logout: listen for custom logout event (from other tabs or interceptor)
   useEffect(() => {
     const handleLogoutEvent = () => {
+      sessionGenerationRef.current += 1;
       setUser(null);
       setToken(null);
       setApiToken(null);
@@ -68,48 +73,47 @@ export const AuthProvider = ({ children }) => {
     };
   }, []);
 
-  const login = async (email, password) => {
+  const login = useCallback(async (email, password) => {
     const res = await authAPI.login({ email, password });
     const { user: userData, token: newToken } = res.data.data;
-    
-    // Store token in memory state and in API token store
+
+    sessionGenerationRef.current += 1;
     setUser(userData);
     setToken(newToken);
-    setApiToken(newToken); // Update axios interceptor token store
-    
-    // Refresh token is stored in httpOnly cookie by backend/interceptor
-    return res.data;
-  };
+    setApiToken(newToken);
 
-  const register = async (name, email, password) => {
+    return res.data;
+  }, []);
+
+  const register = useCallback(async (name, email, password) => {
     const res = await authAPI.register({ name, email, password });
     const { user: userData, token: newToken } = res.data.data;
-    
-    // Store token in memory state and in API token store
+
+    sessionGenerationRef.current += 1;
     setUser(userData);
     setToken(newToken);
-    setApiToken(newToken); // Update axios interceptor token store
-    
-    // Refresh token is stored in httpOnly cookie by backend/interceptor
-    return res.data;
-  };
+    setApiToken(newToken);
 
-  const logout = async () => {
+    return res.data;
+  }, []);
+
+  const logout = useCallback(async () => {
+    sessionGenerationRef.current += 1;
     try {
-      await authAPI.logout(); // Clear refresh token on server + cookie
+      await authAPI.logout();
     } catch {
       toast.error('Logout failed. Clearing local session.');
     }
     setUser(null);
     setToken(null);
     setApiToken(null);
-  };
+  }, []);
 
   const value = {
     user,
     token,
     loading,
-    isAuthenticated: !!user && !!token,
+    isAuthenticated: Boolean(user && token),
     login,
     register,
     logout,

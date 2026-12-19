@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 600" fill="none" aria-hidden="true">
+  <defs>
+    <pattern id="share-dots" width="28" height="28" patternUnits="userSpaceOnUse">
+      <circle cx="2" cy="2" r="1.1" fill="#6366F1" fill-opacity="0.4"/>
+    </pattern>
+  </defs>
+  <rect width="800" height="600" fill="url(#share-dots)" fill-opacity="0.4"/>
+  <g stroke="#6366F1" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" stroke-opacity="0.55">
+    <!-- Left document -->
+    <path d="M96 156H172L204 188V288C204 297 197 304 188 304H96C87 304 80 297 80 288V172C80 163 87 156 96 156Z"/>
+    <path d="M172 156V188H204M108 220H176M108 246H164M108 272H144"/>
+    <!-- Right padlock & shield -->
+    <path d="M652 296L712 320V366C712 404 686 437 652 448C618 437 592 404 592 366V320L652 296Z"/>
+    <rect x="635" y="356" width="34" height="28" rx="6"/>
+    <path d="M643 356V347C643 342 647 338 652 338C657 338 661 342 661 347V356"/>
+    <!-- Link nodes -->
+    <circle cx="204" cy="230" r="5" fill="#6366F1" fill-opacity="0.45"/>
+    <circle cx="592" cy="368" r="5" fill="#6366F1" fill-opacity="0.45"/>
+    <path d="M204 230C330 230 330 120 450 120C540 120 530 368 592 368" stroke-dasharray="6 6" stroke-opacity="0.4"/>
+  </g>
+</svg>

@@ -1,100 +1,137 @@
-import { useState, useRef, useCallback } from 'react';
-import { Upload, CloudUpload, X, Loader2, CheckCircle, AlertCircle } from 'lucide-react';
-import toast from 'react-hot-toast';
+import { useState, useRef, useCallback, useEffect } from 'react';
+import { CloudUpload, X, Loader2, CheckCircle2, AlertCircle } from 'lucide-react';
 import { filesAPI } from '../services/api';
 
-const DEFAULT_MAX_SIZE = 5 * 1024 * 1024; // 5MB fallback
-
+const DEFAULT_MAX_SIZE = 5 * 1024 * 1024; // 5 MiB fallback
 const ACCEPTED_TYPES = 'image/*,.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.csv,.zip,.rar,.webp,.svg';
+const BLOCKED_EXTENSIONS = new Set([
+  '.exe', '.bat', '.cmd', '.sh', '.msi', '.com', '.scr',
+  '.pif', '.vbs', '.js', '.mjs', '.cjs', '.json', '.wsf',
+  '.ps1', '.dll', '.html', '.htm', '.xhtml', '.php', '.jsp',
+  '.asp', '.aspx', '.hta', '.jar', '.apk', '.py', '.rb',
+]);
+
+const formatFileSize = (bytes) => {
+  if (!bytes || bytes <= 0) return '0 B';
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+};
 
 /**
  * UploadZone
- * Drag-and-drop + click-to-upload file area.
- * Supports multiple files with per-file progress indicators.
+ * Compact drag-and-drop + keyboard-accessible upload area with real per-file progress.
  */
 const UploadZone = ({ folderId, onUploadComplete, maxFileSize }) => {
   const [isDragging, setIsDragging] = useState(false);
-  const [uploads, setUploads] = useState([]); // { id, name, progress, status: 'uploading'|'done'|'error', error? }
+  const [uploads, setUploads] = useState([]);
   const fileInputRef = useRef(null);
+  const clearTimerRef = useRef(null);
 
   const effectiveMax = maxFileSize || DEFAULT_MAX_SIZE;
-  const maxSizeMB = Math.round(effectiveMax / (1024 * 1024));
-
+  const maxSizeMB = (effectiveMax / (1024 * 1024)).toFixed(effectiveMax % (1024 * 1024) === 0 ? 0 : 1);
   const isUploading = uploads.some((u) => u.status === 'uploading');
 
-  const uploadFile = useCallback(async (file, uploadId) => {
-    // Client-side validation
-    if (file.size > effectiveMax) {
-      setUploads((prev) =>
-        prev.map((u) => u.id === uploadId ? { ...u, status: 'error', error: `Too large (max ${maxSizeMB}MB)` } : u)
-      );
-      return;
-    }
+  useEffect(() => {
+    return () => {
+      if (clearTimerRef.current) {
+        clearTimeout(clearTimerRef.current);
+      }
+    };
+  }, []);
 
-    const blockedExtensions = ['.exe', '.bat', '.cmd', '.sh', '.msi', '.com', '.scr', '.pif', '.vbs', '.js', '.json', '.wsf', '.ps1', '.dll'];
-    const ext = '.' + file.name.split('.').pop().toLowerCase();
-    if (blockedExtensions.includes(ext)) {
-      setUploads((prev) =>
-        prev.map((u) => u.id === uploadId ? { ...u, status: 'error', error: `"${ext}" not allowed` } : u)
-      );
-      return;
-    }
-
-    try {
-      const formData = new FormData();
-      formData.append('file', file);
-      if (folderId) {
-        formData.append('folderId', folderId);
+  const uploadFile = useCallback(
+    async (file, uploadId) => {
+      if (file.size === 0) {
+        setUploads((prev) =>
+          prev.map((u) => (u.id === uploadId ? { ...u, status: 'error', error: 'Empty files cannot be uploaded' } : u))
+        );
+        return;
       }
 
-      await filesAPI.upload(formData, {
-        onUploadProgress: (progressEvent) => {
-          const percent = Math.round((progressEvent.loaded / progressEvent.total) * 100);
-          setUploads((prev) =>
-            prev.map((u) => u.id === uploadId ? { ...u, progress: percent } : u)
-          );
-        },
-      });
+      if (file.size > effectiveMax) {
+        setUploads((prev) =>
+          prev.map((u) => (u.id === uploadId ? { ...u, status: 'error', error: `Exceeds ${maxSizeMB} MB limit` } : u))
+        );
+        return;
+      }
 
-      setUploads((prev) =>
-        prev.map((u) => u.id === uploadId ? { ...u, status: 'done', progress: 100 } : u)
-      );
-    } catch (err) {
-      const errorMsg = err.response?.data?.message || 'Upload failed';
-      setUploads((prev) =>
-        prev.map((u) => u.id === uploadId ? { ...u, status: 'error', error: errorMsg } : u)
-      );
-    }
-  }, [folderId, effectiveMax, maxSizeMB]);
+      const parts = file.name.split('.');
+      const ext = parts.length > 1 ? '.' + parts.pop().toLowerCase() : '';
+      if (!ext || BLOCKED_EXTENSIONS.has(ext)) {
+        setUploads((prev) =>
+          prev.map((u) =>
+            u.id === uploadId
+              ? { ...u, status: 'error', error: ext ? `"${ext}" files are not allowed` : 'File extension required' }
+              : u
+          )
+        );
+        return;
+      }
 
-  const processFiles = useCallback(async (fileList) => {
-    const files = Array.from(fileList);
-    if (files.length === 0) return;
+      try {
+        const formData = new FormData();
+        formData.append('file', file);
+        if (folderId) {
+          formData.append('folderId', folderId);
+        }
 
-    // Create upload entries
-    const newUploads = files.map((file, idx) => ({
-      id: `${Date.now()}-${idx}`,
-      name: file.name,
-      progress: 0,
-      status: 'uploading',
-      error: null,
-    }));
+        await filesAPI.upload(formData, {
+          onUploadProgress: (progressEvent) => {
+            if (!progressEvent.total) return;
+            const percent = Math.min(100, Math.round((progressEvent.loaded / progressEvent.total) * 100));
+            setUploads((prev) =>
+              prev.map((u) => (u.id === uploadId ? { ...u, progress: percent, hasProgress: true } : u))
+            );
+          },
+        });
 
-    setUploads((prev) => [...prev, ...newUploads]);
+        setUploads((prev) =>
+          prev.map((u) => (u.id === uploadId ? { ...u, status: 'done', progress: 100 } : u))
+        );
+      } catch (err) {
+        const errorMsg = err.response?.data?.message || 'Upload failed';
+        setUploads((prev) =>
+          prev.map((u) => (u.id === uploadId ? { ...u, status: 'error', error: errorMsg } : u))
+        );
+      }
+    },
+    [folderId, effectiveMax, maxSizeMB]
+  );
 
-    // Upload sequentially to avoid overwhelming server
-    for (let i = 0; i < files.length; i++) {
-      await uploadFile(files[i], newUploads[i].id);
-    }
+  const processFiles = useCallback(
+    async (fileList) => {
+      const files = Array.from(fileList);
+      if (files.length === 0) return;
 
-    // Refresh file list after all uploads
-    onUploadComplete();
+      if (clearTimerRef.current) {
+        clearTimeout(clearTimerRef.current);
+      }
 
-    // Clear completed uploads after a delay
-    setTimeout(() => {
-      setUploads((prev) => prev.filter((u) => u.status === 'uploading'));
-    }, 3000);
-  }, [uploadFile, onUploadComplete]);
+      const newUploads = files.map((file, idx) => ({
+        id: `${Date.now()}-${idx}`,
+        name: file.name,
+        size: file.size,
+        progress: 0,
+        hasProgress: false,
+        status: 'uploading',
+        error: null,
+      }));
+
+      setUploads((prev) => [...prev, ...newUploads]);
+
+      for (let i = 0; i < files.length; i++) {
+        await uploadFile(files[i], newUploads[i].id);
+      }
+
+      onUploadComplete();
+
+      clearTimerRef.current = setTimeout(() => {
+        setUploads((prev) => prev.filter((u) => u.status !== 'done'));
+      }, 3000);
+    },
+    [uploadFile, onUploadComplete]
+  );
 
   const handleDragOver = useCallback((e) => {
     e.preventDefault();
@@ -108,23 +145,25 @@ const UploadZone = ({ folderId, onUploadComplete, maxFileSize }) => {
     setIsDragging(false);
   }, []);
 
-  const handleDrop = useCallback((e) => {
-    e.preventDefault();
-    e.stopPropagation();
-    setIsDragging(false);
+  const handleDrop = useCallback(
+    (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      setIsDragging(false);
 
-    const files = e.dataTransfer.files;
-    if (files.length > 0) {
-      processFiles(files);
-    }
-  }, [processFiles]);
+      const files = e.dataTransfer.files;
+      if (files.length > 0 && !isUploading) {
+        processFiles(files);
+      }
+    },
+    [processFiles, isUploading]
+  );
 
   const handleFileSelect = (e) => {
     const files = e.target.files;
     if (files.length > 0) {
       processFiles(files);
     }
-    // Reset input so the same file can be selected again
     e.target.value = '';
   };
 
@@ -132,22 +171,34 @@ const UploadZone = ({ folderId, onUploadComplete, maxFileSize }) => {
     setUploads((prev) => prev.filter((u) => u.id !== id));
   };
 
+  const openFilePicker = () => {
+    if (!isUploading) {
+      fileInputRef.current?.click();
+    }
+  };
+
   return (
-    <div>
+    <section aria-label="File upload">
       <div
+        role="button"
+        tabIndex={isUploading ? -1 : 0}
+        aria-disabled={isUploading}
+        aria-label="Upload files: drop files here or press Enter to browse your device"
         onDragOver={handleDragOver}
         onDragLeave={handleDragLeave}
         onDrop={handleDrop}
-        onClick={() => !isUploading && fileInputRef.current?.click()}
-        className={`
-          relative border-2 border-dashed rounded-xl p-8 text-center cursor-pointer
-          transition-all duration-300 ease-out group
-          ${isDragging
-            ? 'border-primary-500 bg-primary-500/10 scale-[1.01]'
-            : 'border-dark-700/50 hover:border-primary-500/40 hover:bg-dark-800/40'
+        onClick={openFilePicker}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            openFilePicker();
           }
-          ${isUploading ? 'pointer-events-none opacity-70' : ''}
-        `}
+        }}
+        className={`relative rounded-2xl border-2 border-dashed px-5 py-6 text-center cursor-pointer transition-colors duration-150 group ${
+          isDragging
+            ? 'border-primary-500 bg-accent-soft'
+            : 'border-border bg-surface hover:border-primary-500/60 hover:bg-surface-hover/60'
+        } ${isUploading ? 'pointer-events-none opacity-75' : ''}`}
         id="upload-zone"
       >
         <input
@@ -160,82 +211,99 @@ const UploadZone = ({ folderId, onUploadComplete, maxFileSize }) => {
           id="file-input"
         />
 
-        <div className="flex flex-col items-center gap-3">
-          <div className={`
-            w-14 h-14 rounded-2xl flex items-center justify-center transition-all duration-300
-            ${isDragging
-              ? 'bg-primary-500/20 text-primary-400 scale-110'
-              : 'bg-dark-800 text-dark-400 group-hover:bg-primary-500/10 group-hover:text-primary-400'
-            }
-          `}>
-            <CloudUpload className="w-7 h-7" />
+        <div className="flex flex-col sm:flex-row items-center justify-center gap-3.5 text-center sm:text-left">
+          <div
+            className={`w-11 h-11 rounded-xl flex items-center justify-center shrink-0 transition-colors duration-150 ${
+              isDragging
+                ? 'bg-primary-600 text-white'
+                : 'bg-accent-soft border border-accent-border text-accent group-hover:bg-primary-600 group-hover:text-white'
+            }`}
+          >
+            <CloudUpload className="w-5 h-5" aria-hidden="true" />
           </div>
-          <div>
-            <p className="text-dark-200 font-medium mb-1">
-              {isDragging ? 'Drop files here' : 'Click or drag files to upload'}
+
+          <div className="min-w-0">
+            <p className="text-sm font-semibold text-ink">
+              {isDragging ? 'Release to upload your files' : 'Drop your files here'}{' '}
+              {!isDragging && (
+                <span className="font-normal text-ink-secondary">
+                  or <span className="text-accent font-medium underline-offset-2 group-hover:underline">click to browse your device</span>
+                </span>
+              )}
             </p>
-            <p className="text-dark-500 text-sm">
-              Images, PDFs, documents — max {maxSizeMB}MB per file
+            <p className="text-xs text-ink-muted mt-1">
+              Supports Images, PDF, Word, Excel, PowerPoint, TXT, CSV, ZIP, RAR — up to {maxSizeMB} MB per file
             </p>
           </div>
         </div>
       </div>
 
-      {/* Upload Progress List */}
       {uploads.length > 0 && (
-        <div className="mt-3 space-y-2 animate-slide-down">
+        <div className="mt-3 space-y-2 animate-slide-down" aria-live="polite">
           {uploads.map((upload) => (
             <div
               key={upload.id}
-              className={`glass-card p-3 flex items-center gap-3 animate-fade-in ${
-                upload.status === 'error' ? 'border-red-500/30' : ''
+              className={`surface-card p-3 flex items-center gap-3 animate-fade-in ${
+                upload.status === 'error' ? 'border-red-500/35' : ''
               }`}
             >
-              {/* Status Icon */}
               {upload.status === 'uploading' && (
-                <Loader2 className="w-4 h-4 text-primary-500 animate-spin shrink-0" />
+                <Loader2 className="w-4 h-4 text-accent animate-spin shrink-0" aria-hidden="true" />
               )}
               {upload.status === 'done' && (
-                <CheckCircle className="w-4 h-4 text-emerald-400 shrink-0" />
+                <CheckCircle2 className="w-4 h-4 text-status-success shrink-0" aria-hidden="true" />
               )}
               {upload.status === 'error' && (
-                <AlertCircle className="w-4 h-4 text-red-400 shrink-0" />
+                <AlertCircle className="w-4 h-4 text-status-danger shrink-0" aria-hidden="true" />
               )}
 
-              {/* File name + progress */}
               <div className="flex-1 min-w-0">
-                <p className="text-sm text-dark-200 truncate">{upload.name}</p>
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-sm font-medium text-ink truncate" title={upload.name}>
+                    {upload.name}
+                  </p>
+                  <span className="text-xs text-ink-muted shrink-0">
+                    {formatFileSize(upload.size)}
+                  </span>
+                </div>
+
                 {upload.status === 'uploading' && (
-                  <div className="w-full h-1.5 rounded-full bg-dark-800 overflow-hidden mt-1.5">
+                  <div className="w-full h-1.5 rounded-full bg-surface-secondary overflow-hidden mt-2">
                     <div
-                      className="h-full bg-primary-500 transition-all duration-200 rounded-full"
-                      style={{ width: `${upload.progress}%` }}
+                      className="h-full bg-primary-600 transition-all duration-150 rounded-full"
+                      style={{ width: `${upload.hasProgress ? upload.progress : 15}%` }}
                     />
                   </div>
                 )}
+                {upload.status === 'done' && (
+                  <p className="text-xs text-status-success mt-0.5">Uploaded</p>
+                )}
                 {upload.status === 'error' && (
-                  <p className="text-xs text-red-400 mt-0.5">{upload.error}</p>
+                  <p className="text-xs text-status-danger mt-0.5 break-words">{upload.error}</p>
                 )}
               </div>
 
-              {/* Progress text or dismiss */}
-              {upload.status === 'uploading' && (
-                <span className="text-xs text-dark-500 shrink-0">{upload.progress}%</span>
+              {upload.status === 'uploading' && upload.hasProgress && (
+                <span className="text-xs font-medium text-ink-secondary shrink-0 tabular-nums">
+                  {upload.progress}%
+                </span>
               )}
+
               {upload.status !== 'uploading' && (
                 <button
+                  type="button"
                   onClick={() => removeUploadEntry(upload.id)}
                   className="btn-ghost p-1 shrink-0"
-                  aria-label="Dismiss"
+                  aria-label={`Dismiss ${upload.name}`}
                 >
-                  <X className="w-3.5 h-3.5" />
+                  <X className="w-3.5 h-3.5" aria-hidden="true" />
                 </button>
               )}
             </div>
           ))}
         </div>
       )}
-    </div>
+    </section>
   );
 };
 

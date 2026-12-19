@@ -1,14 +1,15 @@
-import { useState } from 'react';
-import { X, Lock, Eye, EyeOff, Loader2, KeyRound } from 'lucide-react';
+import { useState, useId } from 'react';
+import { X, Lock, Eye, EyeOff, Loader2, KeyRound, Check, Circle } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { authAPI, setApiToken } from '../services/api';
+import Modal from './Modal';
 
 /**
  * ChangePasswordModal
- * Modal for changing password with current password verification
- * and password strength indicator.
+ * Accessible modal for updating the user's password with strength guidance.
  */
 const ChangePasswordModal = ({ isOpen, onClose }) => {
+  const titleId = useId();
   const [form, setForm] = useState({
     currentPassword: '',
     newPassword: '',
@@ -16,19 +17,24 @@ const ChangePasswordModal = ({ isOpen, onClose }) => {
   });
   const [showCurrent, setShowCurrent] = useState(false);
   const [showNew, setShowNew] = useState(false);
+  const [showConfirm, setShowConfirm] = useState(false);
   const [loading, setLoading] = useState(false);
 
-  if (!isOpen) return null;
+  const handleClose = () => {
+    if (loading) return;
+    setForm({ currentPassword: '', newPassword: '', confirmPassword: '' });
+    onClose?.();
+  };
 
   const handleChange = (e) => {
-    setForm({ ...form, [e.target.name]: e.target.value });
+    setForm((prev) => ({ ...prev, [e.target.name]: e.target.value }));
   };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
 
     if (form.newPassword !== form.confirmPassword) {
-      toast.error('New passwords do not match');
+      toast.error('New passwords do not match', { id: 'pwd-mismatch' });
       return;
     }
 
@@ -39,20 +45,20 @@ const ChangePasswordModal = ({ isOpen, onClose }) => {
         newPassword: form.newPassword,
       });
 
-      // Update token in memory (backend issues fresh tokens after password change)
       const newToken = res.data.data?.token;
       if (newToken) {
         setApiToken(newToken);
       }
 
-      toast.success('Password changed successfully!');
+      toast.success('Password changed successfully!', { id: 'pwd-changed' });
       setForm({ currentPassword: '', newPassword: '', confirmPassword: '' });
-      onClose();
+      onClose?.();
     } catch (err) {
-      const message = err.response?.data?.message
-        || err.response?.data?.errors?.[0]?.message
-        || 'Failed to change password';
-      toast.error(message);
+      const message =
+        err.response?.data?.message ||
+        err.response?.data?.errors?.[0]?.message ||
+        'Failed to change password';
+      toast.error(message, { id: 'pwd-error' });
     } finally {
       setLoading(false);
     }
@@ -66,128 +72,179 @@ const ChangePasswordModal = ({ isOpen, onClose }) => {
     { test: /[!@#$%^&*()_+\-=[\]{};':"\\|,.<>/?]/.test(form.newPassword), label: 'Special character' },
   ];
 
-  const allValid = passwordChecks.every((c) => c.test) && form.newPassword === form.confirmPassword && form.currentPassword;
+  const passwordsMatch = !form.confirmPassword || form.newPassword === form.confirmPassword;
+  const allValid =
+    passwordChecks.every((c) => c.test) &&
+    form.newPassword === form.confirmPassword &&
+    Boolean(form.currentPassword);
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm animate-fade-in">
-      <div className="glass-card p-6 w-full max-w-md mx-4 animate-scale-in">
-        {/* Header */}
-        <div className="flex items-center justify-between mb-5">
-          <div className="flex items-center gap-3">
-            <div className="w-9 h-9 rounded-lg bg-primary-500/15 flex items-center justify-center">
-              <KeyRound className="w-4.5 h-4.5 text-primary-400" />
-            </div>
-            <h3 className="text-lg font-semibold text-dark-100">Change Password</h3>
+    <Modal
+      isOpen={isOpen}
+      onClose={handleClose}
+      preventClose={loading}
+      maxWidth="max-w-md"
+      labelledBy={titleId}
+      className="p-6 overflow-y-auto"
+    >
+      <div className="flex items-center justify-between mb-5 pb-4 border-b border-border">
+        <div className="flex items-center gap-3">
+          <div className="w-9 h-9 rounded-xl bg-accent-soft border border-accent-border flex items-center justify-center shrink-0">
+            <KeyRound className="w-4 h-4 text-accent" aria-hidden="true" />
           </div>
-          <button onClick={onClose} className="btn-ghost p-1" aria-label="Close">
-            <X className="w-5 h-5" />
-          </button>
+          <div>
+            <h3 id={titleId} className="text-base font-semibold text-ink">
+              Change Password
+            </h3>
+            <p className="text-xs text-ink-muted">Update your account credentials</p>
+          </div>
+        </div>
+        <button
+          type="button"
+          onClick={handleClose}
+          disabled={loading}
+          className="btn-icon shrink-0"
+          aria-label="Close change password dialog"
+        >
+          <X className="w-4 h-4" aria-hidden="true" />
+        </button>
+      </div>
+
+      <form onSubmit={handleSubmit} className="space-y-4">
+        <div>
+          <label htmlFor="current-password-input" className="flex items-center gap-2 text-sm font-medium text-ink-secondary mb-1.5">
+            <Lock className="w-3.5 h-3.5 text-ink-muted" aria-hidden="true" />
+            Current Password
+          </label>
+          <div className="relative">
+            <input
+              type={showCurrent ? 'text' : 'password'}
+              name="currentPassword"
+              value={form.currentPassword}
+              onChange={handleChange}
+              placeholder="Enter current password"
+              className="input-field pr-10"
+              required
+              autoComplete="current-password"
+              id="current-password-input"
+            />
+            <button
+              type="button"
+              onClick={() => setShowCurrent((v) => !v)}
+              className="absolute right-2.5 top-1/2 -translate-y-1/2 btn-ghost p-1.5"
+              aria-label={showCurrent ? 'Hide current password' : 'Show current password'}
+            >
+              {showCurrent ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+            </button>
+          </div>
         </div>
 
-        <form onSubmit={handleSubmit} className="space-y-4">
-          {/* Current Password */}
-          <div>
-            <label className="flex items-center gap-2 text-sm text-dark-300 mb-1.5">
-              <Lock className="w-4 h-4" /> Current Password
-            </label>
-            <div className="relative">
-              <input
-                type={showCurrent ? 'text' : 'password'}
-                name="currentPassword"
-                value={form.currentPassword}
-                onChange={handleChange}
-                placeholder="Enter current password"
-                className="input-field pr-10"
-                required
-                id="current-password-input"
-              />
-              <button
-                type="button"
-                onClick={() => setShowCurrent(!showCurrent)}
-                className="absolute right-3 top-1/2 -translate-y-1/2 text-dark-500 hover:text-dark-300 transition-colors"
-              >
-                {showCurrent ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-              </button>
-            </div>
-          </div>
-
-          {/* New Password */}
-          <div>
-            <label className="flex items-center gap-2 text-sm text-dark-300 mb-1.5">
-              <Lock className="w-4 h-4" /> New Password
-            </label>
-            <div className="relative">
-              <input
-                type={showNew ? 'text' : 'password'}
-                name="newPassword"
-                value={form.newPassword}
-                onChange={handleChange}
-                placeholder="Enter new password"
-                className="input-field pr-10"
-                required
-                minLength={8}
-                id="new-password-input"
-              />
-              <button
-                type="button"
-                onClick={() => setShowNew(!showNew)}
-                className="absolute right-3 top-1/2 -translate-y-1/2 text-dark-500 hover:text-dark-300 transition-colors"
-              >
-                {showNew ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-              </button>
-            </div>
-
-            {/* Password strength checklist */}
-            {form.newPassword.length > 0 && (
-              <div className="mt-2 space-y-1 animate-slide-down">
-                {passwordChecks.map(({ test, label }) => (
-                  <p key={label} className={`text-xs flex items-center gap-1.5 transition-colors duration-200 ${test ? 'text-emerald-400' : 'text-dark-500'}`}>
-                    <span>{test ? '✓' : '✗'}</span>
-                    {label}
-                  </p>
-                ))}
-              </div>
-            )}
-          </div>
-
-          {/* Confirm New Password */}
-          <div>
-            <label className="flex items-center gap-2 text-sm text-dark-300 mb-1.5">
-              <Lock className="w-4 h-4" /> Confirm New Password
-            </label>
+        <div>
+          <label htmlFor="new-password-input" className="flex items-center gap-2 text-sm font-medium text-ink-secondary mb-1.5">
+            <Lock className="w-3.5 h-3.5 text-ink-muted" aria-hidden="true" />
+            New Password
+          </label>
+          <div className="relative">
             <input
-              type="password"
+              type={showNew ? 'text' : 'password'}
+              name="newPassword"
+              value={form.newPassword}
+              onChange={handleChange}
+              placeholder="Enter new password"
+              className="input-field pr-10"
+              required
+              minLength={8}
+              maxLength={72}
+              autoComplete="new-password"
+              id="new-password-input"
+            />
+            <button
+              type="button"
+              onClick={() => setShowNew((v) => !v)}
+              className="absolute right-2.5 top-1/2 -translate-y-1/2 btn-ghost p-1.5"
+              aria-label={showNew ? 'Hide new password' : 'Show new password'}
+            >
+              {showNew ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+            </button>
+          </div>
+
+          {form.newPassword.length > 0 && (
+            <div className="mt-2.5 grid grid-cols-2 gap-1.5 p-2.5 rounded-lg bg-surface-secondary border border-border-subtle animate-slide-down">
+              {passwordChecks.map(({ test, label }) => (
+                <p
+                  key={label}
+                  className={`text-xs flex items-center gap-1.5 transition-colors duration-150 ${
+                    test ? 'text-status-success font-medium' : 'text-ink-muted'
+                  }`}
+                >
+                  {test ? (
+                    <Check className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                  ) : (
+                    <Circle className="w-3 h-3 shrink-0 opacity-60" aria-hidden="true" />
+                  )}
+                  {label}
+                </p>
+              ))}
+            </div>
+          )}
+        </div>
+
+        <div>
+          <label htmlFor="confirm-password-input" className="flex items-center gap-2 text-sm font-medium text-ink-secondary mb-1.5">
+            <Lock className="w-3.5 h-3.5 text-ink-muted" aria-hidden="true" />
+            Confirm New Password
+          </label>
+          <div className="relative">
+            <input
+              type={showConfirm ? 'text' : 'password'}
               name="confirmPassword"
               value={form.confirmPassword}
               onChange={handleChange}
               placeholder="Re-enter new password"
-              className="input-field"
+              className={`input-field pr-10 ${!passwordsMatch ? 'border-status-danger' : ''}`}
               required
+              autoComplete="new-password"
+              aria-invalid={!passwordsMatch}
               id="confirm-password-input"
             />
-            {form.confirmPassword && form.newPassword !== form.confirmPassword && (
-              <p className="text-xs text-red-400 mt-1">Passwords do not match</p>
-            )}
+            <button
+              type="button"
+              onClick={() => setShowConfirm((v) => !v)}
+              className="absolute right-2.5 top-1/2 -translate-y-1/2 btn-ghost p-1.5"
+              aria-label={showConfirm ? 'Hide confirmation password' : 'Show confirmation password'}
+            >
+              {showConfirm ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+            </button>
           </div>
+          {!passwordsMatch && (
+            <p className="text-xs text-status-danger mt-1.5" role="alert">
+              Passwords do not match
+            </p>
+          )}
+        </div>
 
+        <div className="flex items-center justify-end gap-2.5 pt-2">
+          <button type="button" onClick={handleClose} disabled={loading} className="btn-secondary">
+            Cancel
+          </button>
           <button
             type="submit"
             disabled={loading || !allValid}
-            className="btn-primary w-full flex items-center justify-center gap-2 mt-2"
+            className="btn-primary"
             id="change-password-btn"
           >
             {loading ? (
               <>
-                <Loader2 className="w-4 h-4 animate-spin" />
-                Changing...
+                <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
+                Updating...
               </>
             ) : (
-              'Change Password'
+              'Update Password'
             )}
           </button>
-        </form>
-      </div>
-    </div>
+        </div>
+      </form>
+    </Modal>
   );
 };
 

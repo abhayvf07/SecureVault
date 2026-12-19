@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 640" fill="none" aria-hidden="true">
+  <defs>
+    <pattern id="dash-grid" width="40" height="40" patternUnits="userSpaceOnUse">
+      <path d="M40 0H0V40" stroke="#64748B" stroke-width="0.75" stroke-opacity="0.28"/>
+    </pattern>
+  </defs>
+  <rect width="960" height="640" fill="url(#dash-grid)"/>
+  <g stroke="#6366F1" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" stroke-opacity="0.45">
+    <!-- Subtle folder outline top-right -->
+    <path d="M710 78H764L782 98H870C880 98 888 106 888 116V208C888 218 880 226 870 226H710C700 226 692 218 692 208V96C692 86 700 78 710 78Z"/>
+    <!-- Subtle document cards bottom-left -->
+    <rect x="64" y="420" width="128" height="156" rx="14"/>
+    <path d="M92 464H164M92 492H150M92 520H134"/>
+    <!-- Subtle cloud transfer arc bottom-right -->
+    <path d="M740 470C714 470 694 450 694 424C694 400 712 380 736 378C748 348 776 328 810 328C854 328 890 364 890 408C890 410 890 412 889.8 414C910 419 924 437 924 458C924 483 904 504 878 504H740V470Z"/>
+    <path d="M810 444V396M810 396L792 414M810 396L828 414"/>
+  </g>
+</svg>

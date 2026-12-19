@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 600" fill="none" aria-hidden="true">
+  <defs>
+    <pattern id="auth-dots" width="32" height="32" patternUnits="userSpaceOnUse">
+      <circle cx="2" cy="2" r="1.25" fill="#6366F1" fill-opacity="0.45"/>
+    </pattern>
+  </defs>
+  <rect width="800" height="600" fill="url(#auth-dots)" fill-opacity="0.45"/>
+  <!-- Cloud storage node topology -->
+  <g stroke="#6366F1" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M220 260C188 260 162 234 162 202C162 172 185 147 215 145C229 109 264 84 305 84C358 84 401 127 401 180C401 182 401 185 400.7 187C427 192 446 215 446 242C446 273 421 298 390 298H220V260Z" stroke-opacity="0.65"/>
+    <rect x="110" y="360" width="136" height="96" rx="14" stroke-opacity="0.5"/>
+    <path d="M138 390H218M138 412H198M138 434H178" stroke-opacity="0.45"/>
+    <path d="M510 130H640C651 130 660 139 660 150V264C660 275 651 284 640 284H510C499 284 490 275 490 264V150C490 139 499 130 510 130Z" stroke-opacity="0.5"/>
+    <path d="M524 176H626M524 202H606M524 228H580" stroke-opacity="0.4"/>
+    <!-- Shield motif -->
+    <path d="M608 358L678 386V440C678 484 648 522 608 534C568 522 538 484 538 440V386L608 358Z" stroke-opacity="0.65"/>
+    <rect x="590" y="428" width="36" height="30" rx="6" stroke-opacity="0.55"/>
+    <path d="M598 428V418C598 412.5 602.5 408 608 408C613.5 408 618 412.5 618 418V428" stroke-opacity="0.55"/>
+    <!-- Connecting lines & nodes -->
+    <path d="M246 408H418L538 440" stroke-dasharray="6 6" stroke-opacity="0.45"/>
+    <path d="M305 298V376H538" stroke-dasharray="6 6" stroke-opacity="0.4"/>
+    <path d="M446 226H490" stroke-dasharray="5 5" stroke-opacity="0.45"/>
+    <circle cx="418" cy="408" r="5" fill="#6366F1" fill-opacity="0.4"/>
+    <circle cx="305" cy="376" r="5" fill="#6366F1" fill-opacity="0.4"/>
+    <circle cx="490" cy="226" r="5" fill="#6366F1" fill-opacity="0.4"/>
+  </g>
+</svg>

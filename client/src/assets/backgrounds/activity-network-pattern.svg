@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 600" fill="none" aria-hidden="true">
+  <defs>
+    <pattern id="network-dots" width="36" height="36" patternUnits="userSpaceOnUse">
+      <circle cx="2" cy="2" r="1.2" fill="#64748B" fill-opacity="0.45"/>
+    </pattern>
+  </defs>
+  <rect width="960" height="600" fill="url(#network-dots)" fill-opacity="0.45"/>
+  <g stroke="#6366F1" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" stroke-opacity="0.5">
+    <!-- Left margin connected nodes -->
+    <circle cx="72" cy="140" r="16"/>
+    <circle cx="144" cy="240" r="10"/>
+    <circle cx="64" cy="360" r="14"/>
+    <circle cx="132" cy="480" r="10"/>
+    <path d="M82 152L138 232M138 248L72 348M72 372L126 472" stroke-dasharray="5 5"/>
+    <!-- Right margin connected nodes -->
+    <circle cx="888" cy="128" r="14"/>
+    <circle cx="820" cy="224" r="10"/>
+    <circle cx="896" cy="340" r="16"/>
+    <circle cx="832" cy="464" r="12"/>
+    <path d="M878 140L826 216M826 232L886 326M886 354L838 454" stroke-dasharray="5 5"/>
+  </g>
+</svg>
