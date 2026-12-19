@@ -1,31 +1,23 @@
-# dependencies
-
+# Dependencies
 node_modules/
 
-# environment variables
-
+# Environment variables (keep example templates tracked)
 .env
 server/.env
 client/.env
 .env.*
-!.env.example
+!**/.env.example
 
-# build files (frontend)
-
+# Build outputs
 client/dist/
-
-# optional build 
-
 server/dist/
 build/
 
-# uploads
-
+# Uploaded runtime files (keep directory placeholder)
 server/uploads/*
 !server/uploads/.gitkeep
 
-# logs 
-
+# Logs
 *.log
 logs/
 npm-debug.log*
@@ -33,42 +25,38 @@ yarn-debug.log*
 yarn-error.log*
 pnpm-debug.log*
 
-# debug / error files
+# Debug / build error artifacts
+client/build_error*.txt
+client/build_output.*
 
-client/build_error.txt
-client/build_error2.txt
-client/build_error3.txt
-client/build_output.log
-client/build_output.txt
-
-# cache / temp
-
+# Cache / temporary files
 .cache/
+.eslintcache
+.vite/
+client/.vite/
 temp/
 .tmp/
+*.pid
+dump.rdb
 
-# coverage (tests)
-
+# Test & coverage artifacts
 coverage/
 .nyc_output/
+test-results/
+playwright-report/
 
-# editor / IDE
-
+# Editor / IDE
 .vscode/
 .idea/
 *.swp
 *.swo
 
-# OS files
-
+# OS generated files
 .DS_Store
 Thumbs.db
+desktop.ini
 
-# misc
-
+# Misc / source archives
 *.local
 *.tsbuildinfo
 *.zip
- 
-# Extra
-PROJECT_HANDBOOK.md
